@@ -1,0 +1,18 @@
+[Unit]
+Description=HA Agent Speaker (always-on mic/speaker gateway)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=__LVA_USER__
+Group=docker
+Environment=XDG_RUNTIME_DIR=__XDG_RUNTIME_DIR__
+WorkingDirectory=__LVA_DEST__
+ExecStart=/usr/bin/docker compose up -d
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

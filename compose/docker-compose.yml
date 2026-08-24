@@ -1,0 +1,62 @@
+# Runtime copy: /srv/ha-agent-speaker/
+# Voice I/O stays on THIS machine. HA is REST tools only.
+
+name: ha-agent-speaker
+
+services:
+  piper:
+    container_name: wyoming-piper
+    image: rhasspy/wyoming-piper:latest
+    restart: unless-stopped
+    network_mode: host
+    command: >-
+      --voice ${PIPER_VOICE:-zh_CN-huayan-medium}
+      --uri tcp://127.0.0.1:10200
+      --data-dir /data
+    volumes:
+      - piper_data:/data
+
+  whisper:
+    container_name: wyoming-whisper
+    image: rhasspy/wyoming-whisper:latest
+    restart: unless-stopped
+    network_mode: host
+    command: >-
+      --model ${WHISPER_MODEL:-small}
+      --language ${WHISPER_LANGUAGE:-zh}
+      --beam-size ${WHISPER_BEAM_SIZE:-5}
+      --uri tcp://127.0.0.1:10300
+      --data-dir /data
+      --download-dir /data
+    volumes:
+      - whisper_data:/data
+
+  gateway:
+    container_name: ha-agent-speaker-gateway
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+    restart: unless-stopped
+    network_mode: host
+    user: "${LVA_USER_ID:-1000}:${LVA_USER_GROUP:-1000}"
+    group_add:
+      - "${AUDIO_GID:-29}"
+    env_file:
+      - ${ENV_FILE:-.env}
+    environment:
+      XDG_RUNTIME_DIR: ${LVA_XDG_RUNTIME_DIR}
+      PULSE_SERVER: unix:${LVA_PULSE_SERVER}
+      PYTHONPATH: /app
+      KWS_MODEL_DIR: /app/kws/model
+      KWS_KEYWORDS: /app/kws/keywords.txt
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${LVA_XDG_RUNTIME_DIR}:${LVA_XDG_RUNTIME_DIR}
+      - ${KWS_HOST_DIR:-./kws}:/app/kws:ro
+    depends_on:
+      - piper
+      - whisper
+
+volumes:
+  piper_data:
+  whisper_data:

@@ -1,0 +1,104 @@
+from __future__ import annotations
+
+import unittest
+
+from gateway.config import Settings
+from gateway.ha_tools import HomeAssistant, _read_blocked, _write_blocked, tools_for
+
+
+class SafetyTests(unittest.TestCase):
+    def test_public_default_has_no_write_entities(self) -> None:
+        settings = Settings(ha_entity_map={})
+        self.assertEqual(settings.ha_allowed_entities, [])
+
+    def test_write_requires_explicit_allow_list(self) -> None:
+        self.assertIsNotNone(_write_blocked("light.study", set()))
+        self.assertIsNone(_write_blocked("light.study", {"light.study"}))
+
+    def test_sensitive_entities_stay_blocked_even_if_allow_listed(self) -> None:
+        for entity_id in (
+            "lock.front_door",
+            "alarm_control_panel.home",
+            "person.someone",
+            "device_tracker.phone",
+            "camera.living_room",
+            "automation.arrive_home",
+            "script.open_everything",
+            "media_player.bedroom",
+        ):
+            with self.subTest(entity_id=entity_id):
+                self.assertIsNotNone(_read_blocked(entity_id))
+                self.assertIsNotNone(_write_blocked(entity_id, {entity_id}))
+
+    def test_allow_list_does_not_enable_arbitrary_services(self) -> None:
+        settings = Settings(
+            ha_entity_map={"switch.safe": "Safe switch"},
+            ha_write_domains={"switch"},
+        )
+        ha = HomeAssistant(settings)
+        result = ha.call("switch", "delete_everything", "switch.safe")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "service not allowed for voice")
+
+    def test_entity_domain_must_match_service_domain(self) -> None:
+        settings = Settings(
+            ha_entity_map={"switch.safe": "Safe switch"},
+            ha_write_domains={"light"},
+        )
+        ha = HomeAssistant(settings)
+        result = ha.call("light", "turn_on", "switch.safe")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "entity domain mismatch")
+
+    def test_high_risk_write_domains_require_second_opt_in(self) -> None:
+        settings = Settings(
+            ha_entity_map={"switch.safe": "Safe switch"},
+            ha_write_domains={"light", "climate", "fan"},
+        )
+        result = HomeAssistant(settings).call("switch", "turn_on", "switch.safe")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "domain is not enabled for voice writes")
+
+    def test_read_domain_policy_blocks_unlisted_domain_without_network(self) -> None:
+        settings = Settings(
+            ha_entity_map={},
+            ha_read_domains={"sensor", "climate", "light", "fan"},
+        )
+        result = HomeAssistant(settings).get_state("switch.private_plug")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "entity domain is not readable by voice")
+
+    def test_deployment_deny_list_overrides_write_allow_list(self) -> None:
+        entity_id = "switch.never_voice_control"
+        settings = Settings(
+            ha_entity_map={entity_id: "Protected plug"},
+            ha_write_domains={"switch"},
+            ha_denied_entities={entity_id},
+        )
+        result = HomeAssistant(settings).call("switch", "turn_off", entity_id)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "entity is blocked by deployment safety policy")
+
+    def test_entity_id_cannot_escape_ha_state_path(self) -> None:
+        self.assertEqual(
+            _read_blocked("sensor.room/../../services"),
+            "invalid entity_id",
+        )
+
+    def test_denied_entities_are_not_leaked_in_tool_descriptions(self) -> None:
+        settings = Settings(
+            ha_entity_map={
+                "light.safe": "Safe light",
+                "camera.private": "Private camera",
+                "switch.protected": "Protected switch",
+            },
+            ha_denied_entities={"switch.protected"},
+        )
+        descriptions = repr(tools_for(settings))
+        self.assertIn("light.safe", descriptions)
+        self.assertNotIn("camera.private", descriptions)
+        self.assertNotIn("switch.protected", descriptions)
+
+
+if __name__ == "__main__":
+    unittest.main()

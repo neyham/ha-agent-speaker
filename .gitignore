@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+*.wav
+*.pcm
+*.raw
+*.log
+kws/
+models/
+.pytest_cache/
+.mypy_cache/
+.DS_Store

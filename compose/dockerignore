@@ -1,0 +1,8 @@
+*
+!Dockerfile.gateway
+!gateway/
+!gateway/**
+!prompts/
+!prompts/**
+gateway/**/__pycache__/
+gateway/**/*.py[cod]
