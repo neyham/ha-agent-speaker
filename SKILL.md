@@ -1,11 +1,6 @@
 ---
 name: ha-agent-speaker
-description: >
-  Turn a Linux machine with a microphone and speaker into a local wake-word
-  voice agent with Whisper STT, Piper TTS, an OpenAI-compatible fast model,
-  and optional Home Assistant tools. Use for Linux 小爱同学, a Surface or PC
-  acting like a smart speaker, local voice home control, or installing this
-  repository. This is not Xiaomi firmware and not an HA Assist satellite.
+description: Install or maintain this Linux local-microphone voice agent with optional Home Assistant tools. Not an HA Assist satellite or Xiaomi firmware.
 ---
 
 # HA Agent Speaker

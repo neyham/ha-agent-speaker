@@ -4,8 +4,9 @@ This repository installs a Linux-local voice channel. The Linux machine's
 microphone and speaker are the ears and mouth; an OpenAI-compatible agent is
 the brain; Home Assistant (HA) is an optional tool bus for home control.
 
-Before changing or installing anything, read `SKILL.md`, `README.md`,
-`PLAN.md`, and `references/architecture.md`.
+For installation, use `SKILL.md`, the setup sections of `README.md`, and
+the applicable phase of `PLAN.md`. Read `references/architecture.md` when
+changing audio routing, agent integration, or HA tool boundaries.
 
 ## Required behavior
 
@@ -33,6 +34,9 @@ Before changing or installing anything, read `SKILL.md`, `README.md`,
 - Do not add an ASR initial prompt containing household commands.
 
 ## Acceptance evidence
+
+Use the evidence below for the installation phase or behavior being changed.
+Documentation-only edits do not require live microphone or HA operations.
 
 1. Wake log, real microphone transcript, agent reply, local speaker playback.
 2. For HA read: transcript, tool call, and live state.
