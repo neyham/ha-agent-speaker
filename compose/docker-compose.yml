@@ -6,7 +6,7 @@ name: ha-agent-speaker
 services:
   piper:
     container_name: wyoming-piper
-    image: rhasspy/wyoming-piper:latest
+    image: ${PIPER_IMAGE:-rhasspy/wyoming-piper:latest}
     restart: unless-stopped
     network_mode: host
     command: >-
@@ -18,7 +18,7 @@ services:
 
   whisper:
     container_name: wyoming-whisper
-    image: rhasspy/wyoming-whisper:latest
+    image: ${WHISPER_IMAGE:-rhasspy/wyoming-whisper:latest}
     restart: unless-stopped
     network_mode: host
     command: >-
@@ -53,6 +53,18 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ${LVA_XDG_RUNTIME_DIR}:${LVA_XDG_RUNTIME_DIR}
       - ${KWS_HOST_DIR:-./kws}:/app/kws:ro
+      # Writable: privacy mute survives restarts (state/mute.json).
+      - ./state:/app/state
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:${GATEWAY_PORT:-18080}/health', timeout=3)"
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     depends_on:
       - piper
       - whisper

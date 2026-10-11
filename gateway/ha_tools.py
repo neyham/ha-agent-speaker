@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 
 from .config import Settings
+from .privacy import redact
 
 log = logging.getLogger("ha_agent_speaker.ha")
 
@@ -128,7 +129,6 @@ def _read_blocked(
     entity_id: str,
     allowed_domains: set[str] | None = None,
     denied_entities: set[str] | None = None,
-    explicit_entities: set[str] | None = None,
 ) -> str | None:
     eid = (entity_id or "").strip()
     if not eid:
@@ -140,11 +140,9 @@ def _read_blocked(
     if denied_entities and eid in denied_entities:
         return "entity is blocked by deployment safety policy"
     domain = eid.split(".", 1)[0] if "." in eid else ""
-    if (
-        allowed_domains is not None
-        and domain not in allowed_domains
-        and (not explicit_entities or eid not in explicit_entities)
-    ):
+    # No exemption for write-allow-listed entities: reads go through
+    # HA_READ_DOMAINS only. ha_call checks its own entity's state internally.
+    if allowed_domains is not None and domain not in allowed_domains:
         return "entity domain is not readable by voice"
     return None
 
@@ -182,7 +180,6 @@ class HomeAssistant:
             entity_id,
             allowed_domains=self.settings.ha_read_domains,
             denied_entities=self.settings.ha_denied_entities,
-            explicit_entities=set(self.settings.ha_allowed_entities),
         )
 
     def _summarize(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -246,13 +243,20 @@ class HomeAssistant:
             hits.append((score, row))
         hits.sort(key=lambda x: -x[0])
         matches = [h[1] for h in hits[:8]]
-        log.info("ha_search %r -> %s hits", query, len(matches))
+        log.info(
+            "ha_search %s -> %s hits",
+            redact(query, self.settings.log_transcripts), len(matches),
+        )
         return {"ok": True, "matches": matches}
 
     def get_state(self, entity_id: str) -> dict[str, Any]:
         err = self._read_error(entity_id)
         if err:
             return {"ok": False, "error": err}
+        return self._fetch_state(entity_id)
+
+    def _fetch_state(self, entity_id: str) -> dict[str, Any]:
+        """Unchecked read. Only for ha_call's before/after of a vetted entity."""
         url = f"{self.settings.ha_url}/api/states/{entity_id}"
         with httpx.Client(timeout=8.0) as client:
             r = client.get(url, headers=self._headers())
@@ -297,7 +301,7 @@ class HomeAssistant:
             if temp < 16 or temp > 32:
                 return {"ok": False, "error": "temperature out of range"}
             payload["temperature"] = temp
-        before = self.get_state(entity_id)
+        before = self._fetch_state(entity_id)
         url = f"{self.settings.ha_url}/api/services/{domain}/{service}"
         with httpx.Client(timeout=8.0) as client:
             r = client.post(
@@ -311,11 +315,15 @@ class HomeAssistant:
                 "error": f"HA HTTP {r.status_code}",
                 "before": before,
             }
-        after = self.get_state(entity_id)
+        after = self._fetch_state(entity_id)
         log.info("ha_call %s.%s %s before=%s after=%s", domain, service, entity_id, before, after)
         return {"ok": True, "before": before, "after": after}
 
-    def dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    def dispatch(
+        self, name: str, args: dict[str, Any], allow_write: bool = True
+    ) -> dict[str, Any]:
+        if name == "ha_call" and not allow_write:
+            return {"ok": False, "error": "writes are disabled for this request"}
         if name == "ha_search":
             return self.search(str(args.get("query", "")))
         if name == "ha_get_state":

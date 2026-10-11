@@ -26,8 +26,11 @@ def _entity_map() -> dict[str, str]:
 
 
 def _domain_set(name: str, defaults: tuple[str, ...]) -> set[str]:
-    configured = _csv(name)
-    return set(configured or defaults)
+    # Unset → defaults. Set but empty (`HA_WRITE_DOMAINS=`) → no domains: an
+    # operator clearing the list must never get the defaults back.
+    if name not in os.environ:
+        return set(defaults)
+    return set(_csv(name))
 
 
 def _read_domains() -> set[str]:
@@ -42,6 +45,14 @@ def _denied_entities() -> set[str]:
     return set(_csv("HA_DENIED_ENTITIES"))
 
 
+def _flag(name: str, default: str) -> bool:
+    return os.environ.get(name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _allowed_hosts() -> set[str]:
+    return {"127.0.0.1", "localhost", "::1", *_csv("GATEWAY_ALLOWED_HOSTS")}
+
+
 @dataclass
 class Settings:
     agent_base_url: str = os.environ.get("AGENT_BASE_URL", "").rstrip("/")
@@ -49,10 +60,21 @@ class Settings:
     agent_model: str = os.environ.get("AGENT_MODEL", "deepseek-v4-flash")
     # DeepSeek V4 thinking is ON + high by default. Voice wants it off.
     agent_thinking: str = os.environ.get("AGENT_THINKING", "disabled").strip().lower()
+    agent_max_tokens: int = int(os.environ.get("AGENT_MAX_TOKENS", "220"))
+    agent_timeout: float = float(os.environ.get("AGENT_TIMEOUT", "30"))
+    # Short multi-turn memory so "再调高一点" can follow "空调开到26度".
+    conversation_ttl: float = float(os.environ.get("CONVERSATION_TTL", "120"))
+    conversation_turns: int = int(os.environ.get("CONVERSATION_TURNS", "4"))
+    # Re-open the command window when the reply asks a question.
+    follow_up: bool = _flag("FOLLOW_UP", "1")
+    # Extra mic deafness after playback. -1 = auto (0.6s for Bluetooth sinks).
+    playback_tail_ms: int = int(os.environ.get("PLAYBACK_TAIL_MS", "-1"))
     whisper_uri: str = os.environ.get("WHISPER_URI", "tcp://127.0.0.1:10300")
     piper_uri: str = os.environ.get("PIPER_URI", "tcp://127.0.0.1:10200")
     piper_voice: str = os.environ.get("PIPER_VOICE", "zh_CN-huayan-medium")
     whisper_language: str = os.environ.get("WHISPER_LANGUAGE", "zh")
+    # A voice turn that waits longer than this for STT is better abandoned.
+    whisper_timeout: float = float(os.environ.get("WHISPER_TIMEOUT", "15"))
     ha_url: str = os.environ.get("HA_URL", "http://127.0.0.1:8123").rstrip("/")
     ha_token: str = os.environ.get("HA_TOKEN", "")
     ha_entity_map: dict[str, str] = field(default_factory=_entity_map)
@@ -69,9 +91,11 @@ class Settings:
     )
     listen_host: str = os.environ.get("GATEWAY_HOST", "127.0.0.1")
     listen_port: int = int(os.environ.get("GATEWAY_PORT", "18080"))
-    debug_api_enabled: bool = os.environ.get(
-        "GATEWAY_ENABLE_DEBUG_API", "0"
-    ).strip().lower() in {"1", "true", "yes", "on"}
+    debug_api_enabled: bool = _flag("GATEWAY_ENABLE_DEBUG_API", "0")
+    # Bearer token for /api/* (CLI, TUI, web UI). Empty disables the admin API.
+    admin_token: str = os.environ.get("GATEWAY_ADMIN_TOKEN", "").strip()
+    # Host-header allow-list against DNS rebinding from a local browser.
+    allowed_hosts: set[str] = field(default_factory=_allowed_hosts)
     prompt_path: Path = Path(
         os.environ.get("VOICE_PROMPT_FILE", "/app/prompts/voice-system.md")
     )
@@ -89,6 +113,16 @@ class Settings:
     )
     kws_keywords: Path = Path(
         os.environ.get("KWS_KEYWORDS", "/app/kws/keywords.txt")
+    )
+    kws_threads: int = int(os.environ.get("KWS_THREADS", "1"))
+    # Privacy. Logs show only transcript length unless LOG_TRANSCRIPTS=1.
+    log_transcripts: bool = _flag("LOG_TRANSCRIPTS", "0")
+    # Recent turns kept in memory for the CLI/UI; 0 keeps no transcript at all.
+    history_turns: int = int(os.environ.get("HISTORY_TURNS", "50"))
+    # Local-time windows when the microphone stays closed, e.g. 23:00-07:00.
+    mute_schedule: str = os.environ.get("MUTE_SCHEDULE", "").strip()
+    mute_state_file: Path = Path(
+        os.environ.get("MUTE_STATE_FILE", "/app/state/mute.json")
     )
 
     @property
@@ -122,9 +156,77 @@ class Settings:
             "ha_call is restricted to the explicit HA_ALLOWED_ENTITIES write allow-list.",
             "ha_call is also restricted to configured HA_WRITE_DOMAINS.",
             "Locks, alarms, cameras, automations, scripts, media players, security entities, and person tracking are always blocked.",
-            "If unsure which device, ask; do not guess.",
+            "Every control request needs its own ha_call in the current turn, even if an earlier turn controlled the same device. Never say a device was turned on/off or changed unless ha_call returned ok in this turn.",
         ]
+        names = self.controllable_names()
+        if names:
+            lines += [
+                "Devices you can control by voice: " + "、".join(names) + ".",
+                "ASR often mangles these names into same- or similar-sounding characters "
+                "(e.g. 次卧壁灯 cì wò bì dēng heard as 吃我筆燈 chī wǒ bǐ dēng). Compare the "
+                "transcript with these names by pinyin, not by characters. If exactly one "
+                "device is a close phonetic match and the action is clear, act on it. If two "
+                "or more are close, ask one short question naming them.",
+            ]
+        lines.append(
+            "If the transcript sounds like a device command or question (开/关/调/几度/空调/灯…) "
+            "but you are unsure which device, call ha_search with your best guess first. "
+            "If the device exists but is not controllable by voice, say so plainly instead of "
+            "claiming you did not hear."
+        )
+        lines.append(
+            "If you truly cannot tell what was meant, ask the user to repeat as a "
+            "question, e.g. “没听清，能再说一遍吗？”, so listening continues."
+        )
         return "\n".join(lines)
+
+    def controllable_names(self) -> list[str]:
+        """Spoken names of writable devices, minus anything the policy blocks."""
+
+        from .ha_tools import DENIED_PREFIXES  # local import: ha_tools imports config
+
+        if not self.ha_tools_enabled:
+            return []
+        return [
+            label
+            for eid, label in self.ha_entity_map.items()
+            if eid not in self.ha_denied_entities
+            and not eid.startswith(DENIED_PREFIXES)
+            and eid.split(".", 1)[0] in self.ha_write_domains
+        ]
+
+    def public_summary(self) -> dict:
+        """Configuration safe to show in the CLI/UI. Never includes secrets."""
+
+        return {
+            "agent_base_url": self.agent_base_url,
+            "agent_model": self.agent_model,
+            "agent_thinking": self.agent_thinking,
+            "agent_api_key_set": bool(self.agent_api_key),
+            "conversation_ttl": self.conversation_ttl,
+            "conversation_turns": self.conversation_turns,
+            "follow_up": self.follow_up,
+            "whisper_uri": self.whisper_uri,
+            "whisper_language": self.whisper_language,
+            "piper_uri": self.piper_uri,
+            "piper_voice": self.piper_voice,
+            "ha_url": self.ha_url,
+            "ha_token_set": bool(self.ha_token),
+            "ha_read_domains": sorted(self.ha_read_domains),
+            "ha_write_domains": sorted(self.ha_write_domains),
+            "ha_allowed_entities": [
+                {"entity_id": eid, "label": label}
+                for eid, label in self.ha_entity_map.items()
+            ],
+            "ha_denied_entities": sorted(self.ha_denied_entities),
+            "pulse_source": self.pulse_source or "(default)",
+            "pulse_source_volume": self.pulse_source_volume or "(unchanged)",
+            "listen_always": self.listen_always,
+            "log_transcripts": self.log_transcripts,
+            "history_turns": self.history_turns,
+            "mute_schedule": self.mute_schedule or "(none)",
+            "debug_api_enabled": self.debug_api_enabled,
+        }
 
 
 settings = Settings()

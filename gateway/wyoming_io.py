@@ -53,7 +53,7 @@ async def transcribe_pcm(
                     raise RuntimeError("whisper connection closed")
                 if Transcript.is_type(event.type):
                     text = Transcript.from_event(event).text.strip()
-                    log.info("stt: %s", text)
+                    log.debug("stt: %d chars", len(text))
                     return text
         finally:
             await client.disconnect()

@@ -1,0 +1,7 @@
+# Unit-test dependencies (no sherpa-onnx/audio needed): pip install -r tests/requirements.txt
+fastapi>=0.115.0
+uvicorn>=0.32.0
+httpx>=0.27.0
+openai>=1.40.0
+numpy>=1.26.0
+wyoming>=1.5.4

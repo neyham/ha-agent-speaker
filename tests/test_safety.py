@@ -100,5 +100,27 @@ class SafetyTests(unittest.TestCase):
         self.assertNotIn("switch.protected", descriptions)
 
 
+    def test_prompt_lists_only_policy_permitted_device_names(self) -> None:
+        settings = Settings(
+            ha_token="t",
+            ha_url="http://ha",
+            ha_entity_map={
+                "light.safe": "书房灯",
+                "camera.private": "门口摄像头",
+                "switch.protected": "总闸",
+                "switch.not_enabled": "电视插座",
+            },
+            ha_write_domains={"light", "switch"},
+            ha_denied_entities={"switch.protected"},
+        )
+        settings.ha_write_domains.discard("switch")
+        names = settings.controllable_names()
+        self.assertEqual(names, ["书房灯"])
+        prompt = settings.entity_prompt()
+        self.assertIn("书房灯", prompt)
+        for hidden in ("门口摄像头", "总闸", "电视插座"):
+            self.assertNotIn(hidden, prompt)
+
+
 if __name__ == "__main__":
     unittest.main()

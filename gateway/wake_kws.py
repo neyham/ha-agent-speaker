@@ -30,7 +30,13 @@ def _resample_s16(pcm: bytes, src_rate: int, dst_rate: int = TARGET_RATE) -> byt
 
 
 class SherpaKws:
-    def __init__(self, model_dir: Path, keywords_file: Path, threshold: float = 0.04):
+    def __init__(
+        self,
+        model_dir: Path,
+        keywords_file: Path,
+        threshold: float = 0.04,
+        num_threads: int = 1,
+    ):
         import sherpa_onnx
 
         model_dir = Path(model_dir)
@@ -49,7 +55,9 @@ class SherpaKws:
             encoder=str(encoder),
             decoder=str(decoder),
             joiner=str(joiner),
-            num_threads=2,
+            # One thread: the 3.3M model needs no pool, and onnxruntime pool
+            # workers spin-wait, burning a full core each while idle.
+            num_threads=max(1, num_threads),
             sample_rate=TARGET_RATE,
             feature_dim=80,
             max_active_paths=4,
@@ -124,7 +132,9 @@ def get_kws(settings: Any) -> SherpaKws | None:
     model_dir = Path(getattr(settings, "kws_model_dir", "/app/kws/model"))
     keywords = Path(getattr(settings, "kws_keywords", "/app/kws/keywords.txt"))
     try:
-        _singleton = SherpaKws(model_dir, keywords)
+        _singleton = SherpaKws(
+            model_dir, keywords, num_threads=int(getattr(settings, "kws_threads", 1))
+        )
         _load_error = None
         return _singleton
     except Exception as exc:

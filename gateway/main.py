@@ -6,12 +6,16 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 import uvicorn
 
+from . import __version__
+from .api import build_router
 from .config import settings
 from .listener import run_listener, status as listen_status
 from .wake_kws import kws_status
@@ -23,18 +27,38 @@ logging.basicConfig(
 )
 log = logging.getLogger("ha_agent_speaker")
 
+WEB_DIR = Path(__file__).with_name("web")
+
 pipe = Pipeline(settings)
 _listen_task: asyncio.Task | None = None
+
+
+async def _mute_clock() -> None:
+    """Apply MUTE_SCHEDULE edges and expire timed mutes."""
+
+    while True:
+        await asyncio.sleep(5)
+        pipe.refresh_mute()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     global _listen_task
+    if not pipe.agent.configured:
+        log.warning("agent not configured: set AGENT_BASE_URL and AGENT_API_KEY")
+    if not settings.admin_token:
+        log.warning("GATEWAY_ADMIN_TOKEN is empty: CLI/TUI/web admin API disabled")
+    if pipe.privacy_muted:
+        log.info("privacy mute active at startup: %s", pipe.mute.describe()["reason"])
+    clock = asyncio.create_task(_mute_clock())
     if settings.listen_always:
         _listen_task = asyncio.create_task(run_listener(pipe, settings))
+    else:
+        pipe.settle()
     try:
         yield
     finally:
+        clock.cancel()
         if _listen_task:
             _listen_task.cancel()
             try:
@@ -43,7 +67,34 @@ async def lifespan(_app: FastAPI):
                 pass
 
 
-app = FastAPI(title="ha-agent-speaker gateway", version="0.2.0", lifespan=lifespan)
+app = FastAPI(
+    title="ha-agent-speaker gateway",
+    version=__version__,
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+
+
+@app.middleware("http")
+async def host_guard(request: Request, call_next):
+    """Reject unexpected Host headers (DNS rebinding from a local browser)."""
+
+    host = (request.headers.get("host") or "").strip().lower()
+    if host.startswith("["):
+        name = host[1 : host.find("]")] if "]" in host else host
+    else:
+        name = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    if name not in settings.allowed_hosts:
+        return JSONResponse({"detail": "host not allowed"}, status_code=421)
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    return response
+
+
+app.include_router(build_router(settings, pipe))
 
 
 class TurnBody(BaseModel):
@@ -65,12 +116,29 @@ class FullChainBody(BaseModel):
     play: bool = True
 
 
+@app.get("/", include_in_schema=False)
+def web_ui() -> FileResponse:
+    # The page holds no data; it calls /api/* with the token the user supplies.
+    return FileResponse(
+        WEB_DIR / "index.html",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": (
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+            ),
+        },
+    )
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     listener_public = {
         key: listen_status.get(key)
         for key in (
             "running",
+            "mic_open",
             "muted",
             "rms",
             "noise_floor",
@@ -82,7 +150,11 @@ def health() -> dict[str, Any]:
     }
     return {
         "ok": True,
+        "version": __version__,
+        "state": pipe.bus.state,
         "model": settings.agent_model,
+        "agent_configured": pipe.agent.configured,
+        "admin_api": bool(settings.admin_token),
         "ha_tools": settings.ha_tools_enabled,
         "write_entity_count": len(settings.ha_allowed_entities),
         "listen_always": settings.listen_always,
@@ -159,6 +231,8 @@ def main() -> None:
             host=settings.listen_host,
             port=settings.listen_port,
             log_level="info",
+            # The TUI/web UI poll /api/status; per-request lines drown real events.
+            access_log=False,
         )
         return
     if args.cmd == "turn":

@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HA Agent Speaker</title>
+<style>
+:root {
+  --bg: #f6f6f3; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e4e3dd;
+  --accent: #2f6fde; --ok: #1f8a4c; --warn: #b7791f; --bad: #c2362f;
+  --meter: #2f6fde; --meter-bg: #ecebe6; --chip: #f0efea; --shadow: 0 1px 2px rgba(0,0,0,.05);
+  --s-idle: #6b6b66; --s-listening: #1f8a4c; --s-transcribing: #7a4fd6; --s-thinking: #2f6fde;
+  --s-speaking: #c26a1d; --s-muted: #c2362f; --s-error: #c2362f; --s-starting: #6b6b66;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141413; --panel: #1d1d1b; --ink: #ecebe6; --muted: #9a9993; --line: #2e2e2b;
+    --accent: #6f9ef0; --ok: #4cc27f; --warn: #e0a64a; --bad: #ef6b63;
+    --meter: #6f9ef0; --meter-bg: #2a2a27; --chip: #2a2a27; --shadow: none;
+    --s-idle: #9a9993; --s-listening: #4cc27f; --s-transcribing: #a988f0; --s-thinking: #6f9ef0;
+    --s-speaking: #e69a52; --s-muted: #ef6b63; --s-error: #ef6b63; --s-starting: #9a9993;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); }
+body { font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 20px 16px 48px; }
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+.ver { color: var(--muted); font-size: 12px; }
+.spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px; border-radius: 999px;
+  background: var(--panel); border: 1px solid var(--line); font-size: 13px; font-weight: 600; }
+.pill .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--state, var(--s-idle)); }
+.pill.live .dot { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; box-shadow: var(--shadow); min-width: 0; }
+.card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+.span2 { grid-column: 1 / -1; }
+.meter { position: relative; height: 18px; background: var(--meter-bg); border-radius: 6px; overflow: hidden; }
+.meter .bar { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--meter); transition: width .08s linear; }
+.meter .mark { position: absolute; top: 0; bottom: 0; width: 2px; }
+.meter .floor { background: var(--muted); }
+.meter .thr { background: var(--warn); }
+.meter-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 6px; flex-wrap: wrap; }
+.legend-sw { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 4px; }
+.svc { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 12px; }
+@media (max-width: 480px) { .svc { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.svc div { display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0; }
+.svc span.n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.led { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.led.ok { background: var(--ok); } .led.bad { background: var(--bad); } .led.warn { background: var(--warn); }
+.stats { display: flex; gap: 18px; margin-top: 12px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+.stats b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ask { display: flex; gap: 8px; flex-wrap: wrap; }
+.ask input[type=text] { flex: 1 1 220px; min-width: 0; font: inherit; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.ask label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.turns { display: flex; flex-direction: column; gap: 10px; max-height: 520px; overflow: auto; }
+.turn { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.turn .meta { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--chip); color: var(--muted); }
+.turn .q { margin-top: 4px; }
+.turn .q::before { content: "🗣 "; }
+.turn .a { margin-top: 2px; color: var(--accent); }
+.turn .a::before { content: "🔊 "; }
+.turn .err { color: var(--bad); font-size: 13px; margin-top: 4px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.chip { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 2px 8px; border-radius: 6px; background: var(--chip); overflow-wrap: anywhere; }
+.chip.bad { color: var(--bad); }
+.empty { color: var(--muted); font-size: 14px; }
+.log { font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 260px; overflow: auto; color: var(--muted); }
+.log div { white-space: pre-wrap; overflow-wrap: anywhere; }
+.log .t-error { color: var(--bad); } .log .t-wake { color: var(--ok); } .log .t-tool { color: var(--accent); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 13px; }
+dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+.gate { max-width: 460px; margin: 12vh auto 0; }
+.gate input { width: 100%; font: inherit; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); margin: 10px 0; }
+.gate p { color: var(--muted); font-size: 14px; }
+code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--chip); padding: 1px 5px; border-radius: 4px; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
+  padding: 8px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: calc(100% - 32px); }
+.toast.show { opacity: 1; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="gate" class="card gate" hidden>
+    <h2>需要管理令牌</h2>
+    <p>在设备上运行 <code>has ui</code> 会打印带令牌的链接。也可以把 <code>.env</code> 中的 <code>GATEWAY_ADMIN_TOKEN</code> 粘贴到下面。</p>
+    <input id="tokenInput" type="password" autocomplete="off" placeholder="GATEWAY_ADMIN_TOKEN">
+    <button class="primary" id="tokenSave">进入</button>
+    <p id="gateErr" style="color:var(--bad)"></p>
+  </section>
+
+  <div id="app" hidden>
+    <header>
+      <h1>HA Agent Speaker</h1>
+      <span class="ver" id="ver"></span>
+      <span class="pill" id="statePill"><span class="dot"></span><span id="stateText">连接中</span></span>
+      <span class="spacer"></span>
+      <button id="wakeBtn" class="primary" title="不说唤醒词，直接聆听一句指令">🎙 按下说话</button>
+      <button id="muteBtn" title="关闭麦克风，直到再次点击（重启后保持）">隐私静音</button>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <h2>麦克风</h2>
+        <div class="meter" aria-label="麦克风电平">
+          <div class="bar" id="meterBar"></div>
+          <div class="mark floor" id="meterFloor"></div>
+          <div class="mark thr" id="meterThr"></div>
+        </div>
+        <div class="meter-legend">
+          <span><span class="legend-sw" style="background:var(--meter)"></span>电平 <b id="rmsVal">0</b></span>
+          <span><span class="legend-sw" style="background:var(--muted)"></span>噪声底 <b id="floorVal">0</b></span>
+          <span><span class="legend-sw" style="background:var(--warn)"></span>说话阈值 <b id="thrVal">0</b></span>
+        </div>
+        <div class="stats">
+          <span>唤醒 <b id="wakes">0</b></span>
+          <span>指令 <b id="utts">0</b></span>
+          <span>上下文 <b id="ctx">0</b> 轮</span>
+          <span>运行 <b id="uptime">-</b></span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>组件</h2>
+        <div class="svc" id="svc"></div>
+        <div class="stats"><span>模型 <b id="model">-</b></span><span>可写实体 <b id="writeCount">0</b></span></div>
+      </section>
+
+      <section class="card span2">
+        <h2>文字对话</h2>
+        <form class="ask" id="askForm">
+          <input type="text" id="askText" maxlength="500" placeholder="直接问，比如：书房现在多少度？" autocomplete="off">
+          <label><input type="checkbox" id="askPlay" checked> 本机播报</label>
+          <button class="primary" type="submit" id="askBtn">发送</button>
+          <button type="button" id="sayBtn" title="只用本机扬声器朗读这段文字，不经过大模型">朗读</button>
+        </form>
+        <div class="actions">
+          <button type="button" id="resetBtn">清空上下文</button>
+          <button type="button" id="selftestBtn">自检</button>
+          <button type="button" id="logoutBtn" class="danger">退出</button>
+        </div>
+      </section>
+
+      <section class="card span2">
+        <h2>最近对话</h2>
+        <div class="turns" id="turns"><div class="empty">还没有对话。说“小爱同学”，或在上面输入文字。</div></div>
+      </section>
+
+      <section class="card">
+        <h2>事件</h2>
+        <div class="log" id="log"></div>
+      </section>
+
+      <section class="card">
+        <h2>配置（只读）</h2>
+        <dl id="cfg"></dl>
+      </section>
+    </div>
+  </div>
+  <div class="toast" id="toast"></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const KEY = "has-admin-token";
+  const STATE_LABEL = { starting: "启动中", idle: "待命", listening: "聆听中", transcribing: "识别中",
+    thinking: "思考中", speaking: "播报中", muted: "已静音", error: "异常" };
+  const SOURCE_LABEL = { voice: "语音", api: "文字", selftest: "自检" };
+  const LIVE = new Set(["listening", "transcribing", "thinking", "speaking"]);
+  const store = {
+    get() { try { return localStorage.getItem(KEY) || ""; } catch { return ""; } },
+    set(v) { try { localStorage.setItem(KEY, v); } catch {} },
+    clear() { try { localStorage.removeItem(KEY); } catch {} },
+  };
+  let token = "";
+  let scale = 8000;
+  let lastStatus = null;
+  let sseAbort = null;
+
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("token")) {
+    store.set(hash.get("token"));
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  token = store.get();
+
+  function toast(msg) {
+    const el = $("toast"); el.textContent = msg; el.classList.add("show");
+    clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+  async function api(path, opts = {}) {
+    const res = await fetch("/api" + path, {
+      ...opts,
+      headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json", ...(opts.headers || {}) },
+    });
+    if (res.status === 401) { showGate("令牌无效"); throw new Error("unauthorized"); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || ("HTTP " + res.status));
+    return data;
+  }
+  function showGate(err) {
+    if (sseAbort) sseAbort.abort();
+    $("app").hidden = true; $("gate").hidden = false; $("gateErr").textContent = err || "";
+  }
+  function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+  function fmtTime(ts) { return new Date(ts * 1000).toLocaleTimeString("zh-CN", { hour12: false }); }
+  function fmtDur(s) { s = Math.round(s); if (s < 60) return s + "s"; if (s < 3600) return Math.floor(s / 60) + "m"; return Math.floor(s / 3600) + "h" + Math.floor(s % 3600 / 60) + "m"; }
+
+  function setState(state) {
+    const pill = $("statePill");
+    pill.style.setProperty("--state", `var(--s-${state}, var(--s-idle))`);
+    pill.classList.toggle("live", LIVE.has(state));
+    $("stateText").textContent = STATE_LABEL[state] || state;
+  }
+  function setLevel(rms, floor, thr) {
+    scale = Math.max(4000, thr * 2.2, scale * 0.995);
+    const pct = (v) => Math.min(100, (v / scale) * 100) + "%";
+    $("meterBar").style.width = pct(rms);
+    $("meterFloor").style.left = pct(floor);
+    $("meterThr").style.left = pct(thr);
+    $("rmsVal").textContent = Math.round(rms);
+    $("floorVal").textContent = Math.round(floor);
+    $("thrVal").textContent = Math.round(thr);
+  }
+  function muteText(m) {
+    if (!m || !m.muted) return "麦克风开启";
+    const when = m.until ? new Date(m.until * 1000).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    if (m.reason === "schedule") return `定时静音中，${when} 自动恢复`;
+    return when ? `隐私静音中，${when} 自动恢复` : "隐私静音中";
+  }
+  function renderStatus(s) {
+    lastStatus = s;
+    $("ver").textContent = "v" + s.version;
+    setState(s.state);
+    const L = s.listener || {};
+    if (!sseAbort) setLevel(L.peak || L.rms || 0, L.noise_floor || 0, L.speech_threshold || 0);
+    $("wakes").textContent = L.wakes ?? 0;
+    $("utts").textContent = L.utterances ?? 0;
+    $("ctx").textContent = s.conversation_turns ?? 0;
+    $("uptime").textContent = fmtDur(s.uptime || 0);
+    $("model").textContent = s.model || "-";
+    $("writeCount").textContent = s.write_entity_count ?? 0;
+    const muteBtn = $("muteBtn");
+    muteBtn.textContent = s.privacy_muted ? "取消静音" : "隐私静音";
+    muteBtn.classList.toggle("danger", !s.privacy_muted);
+    muteBtn.title = s.privacy_muted ? muteText(s.mute) : "关闭麦克风，直到再次点击（重启后保持）";
+    $("wakeBtn").disabled = s.privacy_muted || s.busy;
+    const items = [
+      ["麦克风", L.mic_open ? "ok" : (s.privacy_muted ? "warn" : "bad")],
+      ["唤醒词 KWS", s.kws?.loaded ? "ok" : "bad"],
+      ["Whisper", s.services?.whisper ? "ok" : "bad"],
+      ["Piper", s.services?.piper ? "ok" : "bad"],
+      ["大模型", s.agent_configured ? "ok" : "bad"],
+      ["Home Assistant", s.ha_tools ? "ok" : "warn"],
+    ];
+    $("svc").innerHTML = items.map(([n, c]) => `<div><span class="led ${c}"></span><span class="n">${esc(n)}</span></div>`).join("");
+  }
+  function turnHtml(t) {
+    const tools = (t.tools || []).map((x) => {
+      const arg = x.args?.entity_id || x.args?.query || "";
+      const label = `${x.tool}${arg ? "(" + arg + ")" : ""}${x.ok ? "" : " ✕ " + (x.error || "")}`;
+      return `<span class="chip ${x.ok ? "" : "bad"}">${esc(label)}</span>`;
+    }).join("");
+    const sec = t.seconds || {};
+    const parts = [["stt", "识别"], ["llm", "模型"], ["tts", "合成"], ["total", "合计"]]
+      .filter(([k]) => sec[k] != null).map(([k, n]) => `${n} ${Number(sec[k]).toFixed(1)}s`).join(" · ");
+    return `<div class="turn">
+      <div class="meta"><span>${fmtTime(t.ts)}</span><span class="badge">${SOURCE_LABEL[t.source] || t.source}</span>
+        ${t.follow_up ? '<span class="badge">追问中</span>' : ""}<span>${esc(parts)}</span></div>
+      <div class="q">${esc(t.transcript || t.command)}</div>
+      ${t.speech ? `<div class="a">${esc(t.speech)}</div>` : ""}
+      ${tools ? `<div class="chips">${tools}</div>` : ""}
+      ${t.error ? `<div class="err">${esc(t.error)}</div>` : ""}
+    </div>`;
+  }
+  function renderTurns(turns) {
+    $("turns").innerHTML = turns.length ? turns.slice().reverse().map(turnHtml).join("")
+      : '<div class="empty">还没有对话。说“小爱同学”，或在上面输入文字。</div>';
+  }
+  function logLine(ev) {
+    const t = ev.type;
+    let text = "";
+    if (t === "state") text = "状态 → " + (STATE_LABEL[ev.state] || ev.state);
+    else if (t === "wake") text = "唤醒 " + (ev.keyword || "");
+    else if (t === "transcript") text = `识别 “${ev.text}” (${ev.seconds}s)`;
+    else if (t === "tool") text = `${ev.tool} ${JSON.stringify(ev.args || {})} → ${ev.ok ? "ok" : ev.error}`;
+    else if (t === "skip") text = `跳过 ${ev.reason}${ev.transcript ? " “" + ev.transcript + "”" : ""}`;
+    else if (t === "error") text = `错误 [${ev.where}] ${ev.message}`;
+    else if (t === "turn") text = `回复 “${ev.turn?.speech || ""}”`;
+    else if (t === "mute") text = ev.muted ? muteText(ev) : "麦克风已开启";
+    else if (t === "speech_start") text = "检测到说话";
+    else if (t === "conversation_reset") text = "上下文已清空";
+    else return;
+    const log = $("log");
+    const div = document.createElement("div");
+    div.className = "t-" + t;
+    div.textContent = `${fmtTime(ev.ts)}  ${text}`;
+    log.prepend(div);
+    while (log.childElementCount > 200) log.lastChild.remove();
+  }
+  async function refreshTurns() { try { renderTurns((await api("/history?limit=30")).turns); } catch {} }
+  async function refreshStatus() { try { renderStatus(await api("/status")); } catch (e) { if (e.message !== "unauthorized") setState("error"); } }
+  async function refreshConfig() {
+    try {
+      const c = await api("/config");
+      const rows = [
+        ["接口", c.agent_base_url], ["模型", c.agent_model], ["思考模式", c.agent_thinking],
+        ["上下文", `${c.conversation_turns} 轮 / ${c.conversation_ttl}s`], ["追问", c.follow_up ? "开" : "关"],
+        ["语音识别", `${c.whisper_uri} (${c.whisper_language})`], ["语音合成", c.piper_voice],
+        ["麦克风", c.pulse_source], ["HA", c.ha_token_set ? c.ha_url : "未配置"],
+        ["可读域", c.ha_read_domains.join(", ")], ["可写域", c.ha_write_domains.join(", ")],
+        ["可写实体", c.ha_allowed_entities.map((e) => `${e.label} (${e.entity_id})`).join("，") || "无"],
+      ];
+      $("cfg").innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("");
+    } catch {}
+  }
+  async function streamEvents() {
+    while (true) {
+      sseAbort = new AbortController();
+      try {
+        const res = await fetch("/api/events", { headers: { Authorization: "Bearer " + token }, signal: sseAbort.signal });
+        if (res.status === 401) { showGate("令牌无效"); return; }
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf("\n\n")) >= 0) {
+            const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+            const line = chunk.split("\n").find((l) => l.startsWith("data: "));
+            if (!line) continue;
+            const ev = JSON.parse(line.slice(6));
+            if (ev.type === "level") setLevel(ev.rms, ev.floor, ev.threshold);
+            else if (ev.type === "state" || ev.type === "hello") setState(ev.state);
+            else if (ev.type === "turn") refreshTurns();
+            if (ev.type === "mute") refreshStatus();
+            if (ev.id) logLine(ev);
+          }
+        }
+      } catch (e) { if (e.name === "AbortError") return; }
+      sseAbort = null;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  async function busy(btn, fn) {
+    btn.disabled = true;
+    try { await fn(); } catch (e) { toast(e.message); } finally { btn.disabled = false; }
+  }
+
+  $("tokenSave").onclick = async () => {
+    token = $("tokenInput").value.trim();
+    if (!token) return;
+    store.set(token);
+    start();
+  };
+  $("tokenInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("tokenSave").click(); });
+  $("askForm").onsubmit = (e) => {
+    e.preventDefault();
+    const text = $("askText").value.trim();
+    if (!text) return;
+    busy($("askBtn"), async () => {
+      const r = await api("/ask", { method: "POST", body: JSON.stringify({ text, play: $("askPlay").checked }) });
+      $("askText").value = "";
+      if (r.error) toast(r.error);
+    });
+  };
+  $("sayBtn").onclick = () => {
+    const text = $("askText").value.trim();
+    if (!text) return toast("先输入要朗读的文字");
+    busy($("sayBtn"), () => api("/say", { method: "POST", body: JSON.stringify({ text }) }));
+  };
+  $("wakeBtn").onclick = () => busy($("wakeBtn"), async () => { await api("/wake", { method: "POST" }); toast("请说出指令"); });
+  $("muteBtn").onclick = () => busy($("muteBtn"), async () => {
+    renderStatus({ ...lastStatus, ...(await api("/mute", { method: "POST", body: JSON.stringify({ muted: !lastStatus?.privacy_muted }) })) });
+  });
+  $("resetBtn").onclick = () => busy($("resetBtn"), async () => { await api("/conversation/reset", { method: "POST" }); toast("上下文已清空"); refreshStatus(); });
+  $("selftestBtn").onclick = () => busy($("selftestBtn"), async () => {
+    toast("自检中，约 10–30 秒…");
+    const r = await api("/selftest", { method: "POST" });
+    const bad = r.tests.filter((t) => !t.ok).map((t) => t.name);
+    toast(r.ok ? `自检通过 ${r.passed}/${r.passed + r.failed}` : `自检失败：${bad.join(", ")}`);
+  });
+  $("logoutBtn").onclick = () => { store.clear(); token = ""; showGate(""); };
+
+  let started = false;
+  async function start() {
+    if (!token) return showGate("");
+    try { renderStatus(await api("/status")); } catch (e) { if (e.message !== "unauthorized") showGate(e.message); return; }
+    $("gate").hidden = true; $("app").hidden = false;
+    refreshTurns(); refreshConfig();
+    if (!started) { started = true; streamEvents(); setInterval(refreshStatus, 2000); }
+  }
+  start();
+})();
+</script>
+</body>
+</html>

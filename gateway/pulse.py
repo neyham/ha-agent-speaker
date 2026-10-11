@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import array
+import asyncio
 import math
 import os
 import subprocess
@@ -52,17 +53,20 @@ def record_wav(
     return dest
 
 
-def prepare_capture(pulse_server: str, source_volume: str = "") -> None:
+def prepare_capture(pulse_server: str, source_volume: str = "", source: str = "") -> None:
+    """Unmute (and optionally set gain on) the source the listener records from."""
+
     env = _env(pulse_server)
+    target = source or "@DEFAULT_SOURCE@"
     subprocess.run(
-        ["pactl", "set-source-mute", "@DEFAULT_SOURCE@", "0"],
+        ["pactl", "set-source-mute", target, "0"],
         env=env,
         timeout=5,
         check=False,
     )
     if source_volume:
         subprocess.run(
-            ["pactl", "set-source-volume", "@DEFAULT_SOURCE@", source_volume],
+            ["pactl", "set-source-volume", target, source_volume],
             env=env,
             timeout=5,
             check=False,
@@ -81,8 +85,49 @@ def play_wav(path: Path, pulse_server: str) -> None:
     subprocess.run(cmd, check=True, env=env, timeout=60)
 
 
-def play_ack_chime(pulse_server: str) -> None:
-    """Play a short non-speech acknowledgement that Whisper cannot prepend."""
+def default_sink(pulse_server: str) -> str:
+    try:
+        proc = subprocess.run(
+            ["pactl", "get-default-sink"],
+            env=_env(pulse_server),
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+async def play_wav_async(path: Path, pulse_server: str, timeout: float = 60.0) -> None:
+    """Play without blocking the event loop (listener, /health, UI stay live)."""
+
+    env = _env(pulse_server)
+    unmute = await asyncio.create_subprocess_exec(
+        "pactl", "set-sink-mute", "@DEFAULT_SINK@", "0",
+        env=env,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    await unmute.wait()
+    proc = await asyncio.create_subprocess_exec(
+        "paplay", "--volume=65536", str(path),
+        env=env,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        _, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise RuntimeError("paplay timed out")
+    if proc.returncode != 0:
+        raise RuntimeError(f"paplay failed: {err.decode(errors='replace').strip()}")
+
+
+def ack_chime_wav() -> Path:
+    """Write a short non-speech acknowledgement that Whisper cannot prepend."""
 
     rate = 16000
     duration = 0.11
@@ -94,11 +139,8 @@ def play_ack_chime(pulse_server: str) -> None:
         value = int(6500 * max(0.0, edge) * math.sin(2 * math.pi * 880 * i / rate))
         samples.append(value)
     wav = tmp_wav()
-    try:
-        pcm_to_wav(samples.tobytes(), wav, rate=rate)
-        play_wav(wav, pulse_server)
-    finally:
-        wav.unlink(missing_ok=True)
+    pcm_to_wav(samples.tobytes(), wav, rate=rate)
+    return wav
 
 
 def pcm_to_wav(
@@ -126,9 +168,6 @@ def wav_pcm16_mono(path: Path) -> tuple[bytes, int]:
     if width != 2:
         raise RuntimeError(f"need 16-bit wav, got width={width}")
     if channels == 2:
-        # downmix
-        import array
-
         stereo = array.array("h")
         stereo.frombytes(frames)
         mono = array.array("h", (stereo[i] // 2 + stereo[i + 1] // 2 for i in range(0, len(stereo), 2)))

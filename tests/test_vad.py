@@ -22,5 +22,23 @@ class NoiseTrackerTests(unittest.TestCase):
         self.assertGreater(end, 5500.0)
 
 
+class RmsTests(unittest.TestCase):
+    def test_rms_matches_reference_formula(self) -> None:
+        import array
+        import math
+        import sys
+        import types
+
+        sys.modules.setdefault("gateway.wyoming_io", types.ModuleType("gateway.wyoming_io"))
+        sys.modules["gateway.wyoming_io"].synthesize = None  # type: ignore[attr-defined]
+        sys.modules["gateway.wyoming_io"].transcribe_pcm = None  # type: ignore[attr-defined]
+        from gateway.listener import _rms
+
+        samples = array.array("h", [0, 1000, -1000, 32767, -32768, 5] * 80)
+        expected = math.sqrt(sum(x * x for x in samples) / len(samples))
+        self.assertAlmostEqual(_rms(samples.tobytes()), expected, delta=expected * 1e-5)
+        self.assertEqual(_rms(b""), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
