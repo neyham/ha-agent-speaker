@@ -1,153 +1,194 @@
+<div align="center">
+
 # HA Agent Speaker
 
-将闲置的 Linux 设备（笔记本、Surface、迷你主机等）打造成支持大模型 Agent 的智能语音终端：本地离线唤醒词、Whisper 语音识别、大模型对齐与工具调用、Home Assistant 智能家居控制，最后通过本机扬声器（Piper TTS）直接播报。
+**Turn any Linux box into an LLM-powered smart speaker — with Home Assistant as a guarded tool, not a gatekeeper.**
 
-## 架构流程
+[![check](https://github.com/neyham/ha-agent-speaker/actions/workflows/check.yml/badge.svg)](https://github.com/neyham/ha-agent-speaker/actions/workflows/check.yml)
+[![release](https://img.shields.io/github/v/release/neyham/ha-agent-speaker?sort=semver)](https://github.com/neyham/ha-agent-speaker/releases)
+[![license](https://img.shields.io/github/license/neyham/ha-agent-speaker)](LICENSE)
+![python](https://img.shields.io/badge/python-3.12-3776AB)
+![platform](https://img.shields.io/badge/platform-linux%20amd64%20%7C%20arm64-555)
+
+English · [简体中文](README.zh-CN.md)
+
+<img src="docs/images/web-console.png" alt="Web console: live microphone meter, component health, and recent turns with tool calls and per-stage timings" width="840">
+
+</div>
+
+---
+
+An old laptop, a Surface, or a mini PC already has a microphone and a speaker.
+HA Agent Speaker gives it an offline wake word, local speech recognition and
+synthesis, and any OpenAI-compatible model as the brain. Home Assistant is an
+optional set of tools the model can call, behind an allow-list that the
+gateway enforces itself instead of trusting the prompt.
+
+## Highlights
+
+- **The device is the speaker.** Audio is captured and played on the Linux host's own PipeWire/PulseAudio. It does not go through HA Assist, ESPHome satellites, or network speakers.
+- **Local voice stack.** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) wake word, [Whisper](https://github.com/rhasspy/wyoming-faster-whisper) STT, and [Piper](https://github.com/rhasspy/wyoming-piper) TTS all run on the box. Only the transcript text goes to the model.
+- **Any OpenAI-compatible model.** Built for flash-tier models with thinking disabled. A turn takes about 2–4 s end to end on a laptop CPU.
+- **Safe by default.** HA writes are off until you allow-list entities. Each write must pass both an entity allow-list and a domain allow-list. Locks, alarms, cameras, scripts, and automations are blocked in code.
+- **Natural conversation.** Short multi-turn memory handles follow-ups like "a bit warmer". When the reply is a question, the device keeps listening without a second wake word.
+- **Privacy controls.** Transcripts stay out of logs by default. Privacy mute closes the microphone itself, survives restarts, and can run on a timer or a nightly schedule.
+- **Three ways to operate it.** A `has` CLI, a live terminal dashboard (`has monitor`), and a token-protected web console.
+
+## How it works
+
+```mermaid
+flowchart LR
+    mic(["🎙 Microphone"]) --> kws["Wake word<br/>sherpa-onnx"]
+    kws -->|after wake| stt["Whisper<br/>(local)"]
+    stt -->|text| agent["LLM agent<br/>OpenAI-compatible"]
+    agent <-->|"tools · allow-listed"| ha[("Home Assistant<br/>REST, optional")]
+    agent -->|short reply| tts["Piper<br/>(local)"]
+    tts --> spk(["🔊 Speaker"])
+```
+
+Three containers run with host networking bound to `127.0.0.1`: `whisper`, `piper`, and `gateway`.
+The gateway owns the microphone loop, the turn state machine, the HA tool executor, and the admin API.
+See [references/architecture.md](references/architecture.md).
+
+## Requirements
+
+| | |
+|---|---|
+| OS | Linux (amd64 / arm64) with a PipeWire or PulseAudio user session |
+| Runtime | Docker Engine + Compose v2; the install user is in the `docker` group |
+| Memory | ≥ 8 GB (Whisper `small` uses about 2–3 GB) |
+| Model | Any OpenAI-compatible Chat Completions endpoint with tool calling |
+| Optional | A running Home Assistant and a long-lived token for a non-admin user |
+
+> The default voice stack is Chinese: wake phrase **小爱同学**, Whisper `zh`, and the Piper `zh_CN-huayan-medium` voice.
+> Whisper and Piper support other languages through `.env`. The bundled wake-word model is Chinese-only.
+
+## Quick start
+
+```bash
+git clone https://github.com/neyham/ha-agent-speaker.git && cd ha-agent-speaker
+./compose/install-host.sh      # runtime in /srv/ha-agent-speaker, installs the `has` command
+has setup                      # wizard: microphone → model → Home Assistant → allowed devices
+has up                         # build and start
+has doctor                     # checks every layer and prints a fix for each failure
+```
+
+Say **"小爱同学"**, wait for the chime, then give a command.
+
+<details>
+<summary>No passwordless sudo? Upgrading?</summary>
+
+- Ask an admin to create a writable `/srv/ha-agent-speaker`, then run `./compose/install-host.sh --no-sudo`.
+  `has` goes to `~/.local/bin`, and the installer prints the start-on-boot steps (systemd + linger) for you to run later.
+- To upgrade, run `git pull && ./compose/install-host.sh && has up`. Your `.env` and mute state are kept.
+
+</details>
+
+## Usage
+
+| Command | What it does |
+|---|---|
+| `has status` | One-screen status: containers, listener, mic level, last turn |
+| `has monitor` | Live terminal dashboard. Keys: `w` wake, `a` ask, `m` mute |
+| `has ui` | Prints the web-console link (with token) and the SSH tunnel command |
+| `has ask "书房几度"` | Ask in text and hear the reply on the speaker; with no argument, opens a chat |
+| `has say "…"` | Speak text without the model |
+| `has wake` | Push-to-talk: chime, then listen for one command |
+| `has mute [2h]` / `has unmute` | Privacy mute; optional timer; survives restarts |
+| `has history` | Recent turns with tool calls and per-stage timings |
+| `has selftest` | Silent end-to-end check; HA writes are refused |
+| `has config set KEY=VALUE --apply` | Edit `.env` and recreate the gateway; secrets are redacted on display |
+| `has entities` · `has allow` · `has disallow` | Browse HA entities and manage the write allow-list |
+| `has audio test` | Record 3 s; report noise floor, peak, and clipping; play it back |
+| `has logs -f` | Gateway logs |
+
+To open the web console from another machine, run `has ui` on the device, then `ssh -L 18080:127.0.0.1:18080 user@device` from your machine, and open the printed link.
+
+## Home Assistant
+
+1. Create a **non-admin** HA user for voice and generate a long-lived token for it.
+2. Run `has setup --only ha entities` to enter the URL and token and pick the devices voice may control.
+
+```bash
+has entities 书房 -w                          # find entities that can be added
+has allow light.study_ceiling 书房灯 --apply   # entity id + spoken name
+has disallow light.study_ceiling --apply
+```
+
+The gateway's tool executor enforces the policy. The prompt cannot loosen it.
+
+| Operation | Allowed when |
+|---|---|
+| Read / search | The entity's domain is in `HA_READ_DOMAINS` (default `sensor,climate,light,fan`) |
+| Write | The entity is in `HA_ALLOWED_ENTITIES` **and** its domain is in `HA_WRITE_DOMAINS` (default `light,climate,fan`) **and** the service is on a built-in list |
+| Never | `lock`, `alarm_control_panel`, `camera`, `automation`, `script`, `media_player`, `person`, `device_tracker`, `remote`, `siren`, and anything in `HA_DENIED_ENTITIES` |
+
+Each write records the entity's state before and after the call.
+An empty domain list means none. It never falls back to the defaults.
+
+## Privacy
+
+| Stage | What happens to your voice |
+|---|---|
+| Before the wake word | Kept in memory for the local wake-word model only. Never recorded, uploaded, or written to disk. |
+| After the wake word | That one utterance goes to a temporary WAV for local Whisper and is deleted right after. Only the **text** is sent to `AGENT_BASE_URL`. |
+| Logs | Record transcript length, not content (`stt=<6字>`). Set `LOG_TRANSCRIPTS=1` to log the text while debugging. |
+| History | The last `HISTORY_TURNS` turns stay in memory and are cleared on restart. `0` keeps none. |
+| Mute | `has mute` stops the capture process; it does not just ignore the audio. `MUTE_SCHEDULE=23:00-07:00` mutes nightly, and `has unmute` overrides only the current window. |
+
+A false wake sends one overheard sentence to the model as text. If that matters to you, use a mute schedule.
+
+## Configuration
+
+All settings live in `/srv/ha-agent-speaker/.env`, mode 600. [`compose/env.example`](compose/env.example) documents each one. The main settings:
+
+| Key | Default | Purpose |
+|---|---|---|
+| `AGENT_BASE_URL` / `AGENT_API_KEY` / `AGENT_MODEL` | — / — / `deepseek-v4-flash` | OpenAI-compatible endpoint |
+| `AGENT_THINKING` | `disabled` | Keep reasoning off for voice; `omit` for providers without the field |
+| `CONVERSATION_TTL` / `CONVERSATION_TURNS` | `120` / `4` | Multi-turn memory window |
+| `FOLLOW_UP` | `1` | Keep listening after a question reply |
+| `WHISPER_MODEL` / `WHISPER_TIMEOUT` | `small` / `15` | STT model; give up on a stalled transcription after this many seconds |
+| `PULSE_SOURCE` / `PULSE_SOURCE_VOLUME` | system default | Pin the microphone and its gain |
+| `HA_ALLOWED_ENTITIES` | empty | `entity_id:spoken name,…` write allow-list |
+| `HA_READ_DOMAINS` / `HA_WRITE_DOMAINS` | see above | Domain allow-lists |
+| `LOG_TRANSCRIPTS` / `HISTORY_TURNS` / `MUTE_SCHEDULE` | `0` / `50` / empty | Privacy |
+| `GATEWAY_ADMIN_TOKEN` | generated | Bearer token for the CLI, dashboard, and web console |
+
+Model guidance: [references/models.md](references/models.md). Echo cancellation when the mic and speaker share a chassis: [references/aec.md](references/aec.md).
+
+## Troubleshooting
+
+Start with `has doctor`. It checks the runtime, audio, model files, containers, gateway, model endpoint, and Home Assistant, in that order, and prints a fix for each failure.
+
+| Symptom | Likely cause |
+|---|---|
+| Wake word never triggers | Mic level stays below the threshold, or the wrong input is selected. Use `has monitor` and `has setup --only audio`. |
+| Wakes, then misunderstands | Gain too high (laptop boost); `has doctor` flags clipping. Subtitle-style Whisper hallucinations are discarded automatically. |
+| Recognition is suddenly slow | CPU throttling or swapping; `has doctor` flags a CPU running below its hardware minimum. Turns that stall longer than `WHISPER_TIMEOUT` are cancelled and the speaker says so. |
+| Chats fine, but cannot control devices | `has doctor` checks every allow-listed entity against HA and the policy. |
+
+## Development
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r tests/requirements.txt
+./scripts/check.sh    # compile, unit tests, Compose validation, secret/privacy scan
+```
 
 ```text
-Linux 麦克风
-  → sherpa-onnx 本地唤醒（“小爱同学”）
-  → Whisper 语音识别（STT）
-  → LLM Agent（OpenAI 兼容接口）
-      └→ Home Assistant REST 接口（可选控制设备）
-  → Piper 语音合成（TTS）
-  → Linux 本机扬声器播放
+gateway/     FastAPI gateway: listener, pipeline, agent loop, HA executor, admin API, web console
+hasctl/      the `has` CLI and curses dashboard (stdlib only)
+compose/     Docker Compose stack, installer, env template, KWS and AEC helpers
+references/  architecture, model, AEC, and Compose notes
+tests/       unit tests (no audio hardware or credentials needed)
 ```
 
-## 环境要求
+[CHANGELOG.md](CHANGELOG.md) lists each release's changes. To report a vulnerability, follow [SECURITY.md](SECURITY.md). AI coding agents installing this project should follow [AGENTS.md](AGENTS.md) and [SKILL.md](SKILL.md).
 
-- **操作系统**：Linux (amd64 / arm64)
-- **音频系统**：PipeWire 或 PulseAudio（当前用户会话）
-- **容器环境**：Docker Engine 与 Docker Compose v2
-- **大模型 API**：任意兼容 OpenAI 规范的 API（推荐低延迟 Flash 模型，如 DeepSeek、Gemini 等）
-- **硬件配置**：建议内存 ≥ 8 GB（Whisper `small` 模型约占用 2–3 GB）
-- **智能家居（可选）**：已部署并正常运行的 Home Assistant
+## Acknowledgements
 
----
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [wyoming-faster-whisper](https://github.com/rhasspy/wyoming-faster-whisper) · [wyoming-piper](https://github.com/rhasspy/wyoming-piper) · [Home Assistant](https://www.home-assistant.io/)
 
-## 快速开始
+## License
 
-### 1. 宿主机音频测试
-
-在将要运行服务的 Linux 用户会话下确认麦克风和扬声器工作正常：
-
-```bash
-parecord --file-format=wav --rate=16000 --channels=1 /tmp/voice-test.wav &
-rec_pid=$! && sleep 3 && kill "$rec_pid"
-paplay /tmp/voice-test.wav
-rm -f /tmp/voice-test.wav
-```
-
-### 2. 一键安装
-
-在项目根目录运行安装脚本：
-
-```bash
-./compose/install-host.sh /srv/ha-agent-speaker
-```
-
-脚本会自动检测 PulseAudio 环境、下载唤醒词模型并初始化运行目录。
-
-### 3. 配置大模型
-
-编辑宿主机上的运行配置：
-
-```bash
-sudoedit /srv/ha-agent-speaker/.env
-```
-
-填入大模型 API 配置（建议关闭思考模式以降低语音交互延迟）：
-
-```dotenv
-AGENT_BASE_URL=https://api.deepseek.com
-AGENT_API_KEY=your_api_key_here
-AGENT_MODEL=deepseek-v4-flash
-AGENT_THINKING=disabled
-```
-
-### 4. 启动与测试
-
-```bash
-cd /srv/ha-agent-speaker
-docker compose up -d
-docker compose logs -f gateway
-```
-
-对着设备说 **“小爱同学”**，听到提示音后问一个问题（如“今天天气怎么样”），即可从本机扬声器听到回答。
-
----
-
-## 接入 Home Assistant（可选）
-
-### 1. 获取 Token 并配置
-
-在 Home Assistant 中创建一个专用用户并生成长期访问令牌（Long-Lived Access Token），然后在 `/srv/ha-agent-speaker/.env` 中添加：
-
-```dotenv
-HA_URL=http://127.0.0.1:8123
-HA_TOKEN=your_ha_long_lived_token
-
-# 允许只读查询的域
-HA_READ_DOMAINS=sensor,climate,light,fan
-```
-
-### 2. 配置设备写控制白名单
-
-为了安全，**写操作默认全部禁止**。你需要在 `.env` 中显式指定允许控制的实体白名单（格式为 `entity_id:中文别名`）：
-
-```dotenv
-# 允许控制的具体实体
-HA_ALLOWED_ENTITIES=light.study_ceiling:书房灯,climate.bedroom:卧室空调
-
-# 允许写操作的域
-HA_WRITE_DOMAINS=light,climate,fan
-
-# （可选）永久禁止控制的实体黑名单（优先级高于白名单）
-HA_DENIED_ENTITIES=switch.main_power
-```
-
-重启 gateway 使配置生效：
-
-```bash
-cd /srv/ha-agent-speaker
-docker compose up -d --build gateway
-```
-
----
-
-## 进阶与调优
-
-### 开机自启 (systemd)
-
-验证功能正常后，可启用 systemd 守护进程常驻运行：
-
-```bash
-sudo systemctl start ha-agent-speaker.service
-sudo systemctl status ha-agent-speaker.service
-```
-
-### 指定麦克风与音量调节
-
-- **指定输入设备**：通过 `pactl list short sources` 查到设备名后，在 `.env` 中设置 `PULSE_SOURCE=your_source_name`。
-- **调整麦克风增益**：若录音削波或音量过大，可在 `.env` 中设置 `PULSE_SOURCE_VOLUME=50%`。
-- **回声消除 (AEC)**：笔记本或 Surface 等扬声器与麦克风一体的设备，可参考 [references/aec.md](references/aec.md) 启用回声消除。
-
-### 安全机制
-
-- **双重白名单拦截**：写操作必须同时命中 `HA_ALLOWED_ENTITIES` 与 `HA_WRITE_DOMAINS`，防止大模型误操作未授权设备。
-- **敏感设备硬封禁**：门锁 (lock)、安防 (alarm)、摄像头 (camera)、脚本与自动化 (script/automation) 等高危域始终禁止通过语音调用。
-- **网络隔离**：Gateway 与 STT/TTS 仅在本地回环地址（`127.0.0.1`）监听。
-
----
-
-## 常见问题
-
-- **唤醒词无反应**：
-  检查麦克风权限与音量，运行 `docker compose logs -f gateway` 查看是否有 `kws hit` 日志。
-- **有唤醒提示音但无法识别/回复**：
-  检查网络是否能访问 `AGENT_BASE_URL`，以及 API Key 和 Model 名称是否正确。
-- **能对话但无法控制智能家居**：
-  确认 HA 令牌有效，且目标实体已正确添加到 `HA_ALLOWED_ENTITIES` 白名单中。
-- **扬声器没有声音**：
-  检查当前宿主机用户的默认 PulseAudio/PipeWire 输出设备是否正常。
-
+[MIT](LICENSE)

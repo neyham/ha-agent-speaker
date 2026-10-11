@@ -18,7 +18,9 @@ tools replaceable.
 
 ## Before installation
 
-Read `README.md` and follow `PLAN.md` in order.
+Read `README.md` and follow `PLAN.md` in order. After `compose/install-host.sh`,
+use the `has` CLI: `has setup`, `has up`, `has doctor`, `has history`. It edits
+the runtime `.env` in place and never prints `AGENT_API_KEY` or `HA_TOKEN`.
 
 Required:
 

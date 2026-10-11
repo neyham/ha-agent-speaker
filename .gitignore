@@ -9,6 +9,7 @@ __pycache__/
 *.log
 kws/
 models/
+.venv/
 .pytest_cache/
 .mypy_cache/
 .DS_Store

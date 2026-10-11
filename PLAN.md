@@ -7,12 +7,14 @@ forward: most apparent model problems are actually audio or STT failures.
 
 1. Read `README.md` and `references/architecture.md`.
 2. Confirm Docker Compose, PipeWire/PulseAudio, microphone, and speaker.
-3. Record and play back a real three-second sample on the Linux host.
-4. Run `compose/install-host.sh`; edit `/srv/ha-agent-speaker/.env`.
-5. Configure a flash/low-latency agent model with thinking disabled.
-6. Start the Compose stack and confirm `/health` reports KWS and listener up.
+3. Run `compose/install-host.sh` (`--no-sudo` without passwordless sudo).
+4. `has setup --only audio`: pin the real microphone (not a webcam/capture
+   card or a `.monitor`), record and play back a three-second sample. Fix
+   clipping with `PULSE_SOURCE_VOLUME` before going further.
+5. `has setup --only agent`: a flash/low-latency model with thinking disabled.
+6. `has up`, then `has doctor` until audio, containers, gateway, and agent pass.
 7. Say the wake phrase and a harmless general question. Require a real
-   transcript and reply from the local speaker.
+   transcript and reply from the local speaker (`has history` shows both).
 
 Do not configure HA writes until P0 succeeds.
 
@@ -25,12 +27,13 @@ Do not configure HA writes until P0 succeeds.
    or commit.
 3. Set `HA_URL` and `HA_TOKEN`. Keep the default low-risk
    `HA_READ_DOMAINS`; leave `HA_ALLOWED_ENTITIES` empty.
-4. Test a read-only question and confirm an HA tool call with a live state.
-5. In HA Developer Tools → States, identify one harmless light or climate
-   entity. Add only that verified ID to `HA_ALLOWED_ENTITIES`. Confirm its
+4. Test a read-only question and confirm an HA tool call with a live state
+   (`has history` lists tool calls).
+5. Identify one harmless light or climate entity (`has entities -w`). Add only
+   that verified ID: `has allow <entity_id> <口语名> --apply`. Confirm its
    domain is intentionally present in `HA_WRITE_DOMAINS`.
-6. Restart only the gateway. Test one explicit command and capture state before
-   and after. Do not use locks, security systems, or power-cutting plugs.
+6. Test one explicit command and capture state before and after. Do not use
+   locks, security systems, or power-cutting plugs.
 
 ## P2 — Always-on and acoustic robustness
 
