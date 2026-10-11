@@ -102,7 +102,9 @@ def tools_for(settings: Settings) -> list[dict]:
                 "name": "ha_call",
                 "description": (
                     "Control an explicitly allow-listed device. Never invent entity_id. "
-                    "Lights: light.turn_on/off. AC: climate.set_hvac_mode "
+                    "domain is always the entity_id prefix before the dot, whatever the "
+                    "device is called (a lamp on switch.x uses domain switch). "
+                    "Lights/switches/fans: turn_on/turn_off. AC: climate.set_hvac_mode "
                     "data.hvac_mode=cool (heat if asked) or climate.turn_off. "
                     "Security-sensitive entities are always blocked. "
                     f"Shortcuts: {hints}"
