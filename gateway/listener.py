@@ -149,8 +149,6 @@ async def run_listener(pipe: Pipeline, settings: Settings) -> None:
             pre_roll: deque[bytes] = deque(maxlen=CMD_PRE_ROLL_CHUNKS)
             noise = NoiseTracker()
             was_muted = False
-            loud = False
-            quiet_chunks = 0
             level_at = 0.0
             peak = 0.0
             while True:
@@ -218,14 +216,10 @@ async def run_listener(pipe: Pipeline, settings: Settings) -> None:
                     if len(kws_buf) >= KWS_BYTES:
                         hit = kws.push(bytes(kws_buf), RATE)
                         kws_buf.clear()
-                    if rms > threshold:
-                        loud = True
-                        quiet_chunks = 0
-                    elif loud:
-                        quiet_chunks += 1
-                        if quiet_chunks == int(0.20 * 1000 / CHUNK_MS):
-                            hit = kws.push(b"\x00" * (RATE * WIDTH // 2), RATE) or hit
-                            loud = False
+                    # No synthetic silence after speech: injecting zeros at
+                    # an energy dip split "小爱同学" when the user paused or
+                    # room noise raised the threshold (8/10 vs 10/10 hits on
+                    # a real recording). Room audio flushes trailing blanks.
                     if hit and not cmd_active and not listening_cmd:
                         status["wakes"] += 1
                         status["last_wake"] = hit
