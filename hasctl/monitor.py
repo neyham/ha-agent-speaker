@@ -198,7 +198,7 @@ class Monitor:
         parts = [
             ("麦克风", bool(L.get("mic_open"))),
             ("唤醒词", bool((s.get("kws") or {}).get("loaded"))),
-            ("Whisper", bool(svc.get("whisper"))),
+            ("语音识别", bool(svc.get("stt"))),
             ("Piper", bool(svc.get("piper"))),
             ("大模型", bool(s.get("agent_configured"))),
             ("HA", bool(s.get("ha_tools"))),

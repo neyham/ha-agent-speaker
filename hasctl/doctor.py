@@ -60,6 +60,16 @@ def _cpu_throttle() -> tuple[int, int, int] | None:
     return max(cur), lo, hi
 
 
+def stt_engine(values) -> str:
+    return (values.get("STT_ENGINE", "sensevoice") or "sensevoice").strip().lower()
+
+
+def container_names(values) -> tuple[str, ...]:
+    if stt_engine(values) == "whisper":
+        return ("whisper", "piper", "gateway")
+    return ("piper", "gateway")
+
+
 def _mem_gb() -> float:
     try:
         for row in Path("/proc/meminfo").read_text().splitlines():
@@ -132,7 +142,7 @@ def run(rt: Runtime, offline: bool = False) -> int:
         cur, lo, hi = throttle
         r.fail(
             f"CPU 被硬件降频：当前约 {cur} MHz（最低 {lo}，最高 {hi}）",
-            "低于硬件最低频率，通常是 BD PROCHOT / 电源管理锁频；Whisper 会慢 10 倍以上。\n"
+            "低于硬件最低频率，通常是 BD PROCHOT / 电源管理锁频；语音识别会慢很多。\n"
             "先试：重新插拔电源、重启。Surface 上常见于充电器或休眠唤醒后。",
         )
     kws_dir = Path(values.get("KWS_HOST_DIR", str(rt.home / "kws")))
@@ -143,12 +153,22 @@ def run(rt: Runtime, offline: bool = False) -> int:
         r.fail("缺少 keywords.txt", f"{rt.home}/fetch-kws.sh {kws_dir}")
     else:
         r.ok("唤醒词模型就绪")
-    whisper = values.get("WHISPER_MODEL", "small")
-    mem = _mem_gb()
-    if mem and mem <= 9 and any(x in whisper for x in ("medium", "large")):
-        r.fail(f"{mem:.1f} GB 内存不适合 Whisper {whisper}", "改用 WHISPER_MODEL=small")
+    engine = stt_engine(values)
+    if engine == "whisper":
+        whisper = values.get("WHISPER_MODEL", "small")
+        mem = _mem_gb()
+        if mem and mem <= 9 and any(x in whisper for x in ("medium", "large")):
+            r.fail(f"{mem:.1f} GB 内存不适合 Whisper {whisper}", "改用 WHISPER_MODEL=small")
+        else:
+            r.ok(f"语音识别：Whisper {whisper}" + (f"（内存 {mem:.1f} GB）" if mem else ""))
+        if "whisper" not in values.get("COMPOSE_PROFILES", ""):
+            r.fail("STT_ENGINE=whisper 但 Whisper 容器没启用", "has config set COMPOSE_PROFILES=whisper 后 has up")
     else:
-        r.ok(f"Whisper 模型：{whisper}" + (f"（内存 {mem:.1f} GB）" if mem else ""))
+        stt_dir = Path(values.get("STT_HOST_DIR", str(rt.home / "stt")))
+        if (stt_dir / "model" / "model.int8.onnx").is_file() and (stt_dir / "model" / "tokens.txt").is_file():
+            r.ok(f"语音识别：SenseVoice（{values.get('STT_LANGUAGE', 'zh')}）")
+        else:
+            r.fail("SenseVoice 识别模型缺失", f"{rt.home}/fetch-stt.sh {stt_dir}")
 
     heading("容器")
     if not shutil.which("docker"):
@@ -159,7 +179,7 @@ def run(rt: Runtime, offline: bool = False) -> int:
             r.fail("当前用户不能访问 Docker", "sudo usermod -aG docker $USER 后重新登录")
         else:
             services = rt.services()
-            for name in ("whisper", "piper", "gateway"):
+            for name in container_names(values):
                 state = services.get(name)
                 if state is None:
                     r.fail(f"{name} 未创建", "has up")
@@ -167,10 +187,10 @@ def run(rt: Runtime, offline: bool = False) -> int:
                     r.ok(f"{name}: {state}")
                 else:
                     r.fail(f"{name}: {state}", f"has logs {name}")
-    for label, key, default in (
-        ("Whisper", "WHISPER_URI", "tcp://127.0.0.1:10300"),
-        ("Piper", "PIPER_URI", "tcp://127.0.0.1:10200"),
-    ):
+    ports = [("Piper", "PIPER_URI", "tcp://127.0.0.1:10200")]
+    if engine == "whisper":
+        ports.insert(0, ("Whisper", "WHISPER_URI", "tcp://127.0.0.1:10300"))
+    for label, key, default in ports:
         uri = values.get(key, default)
         if tcp_ok(uri):
             r.ok(f"{label} 端口可连 {uri}")

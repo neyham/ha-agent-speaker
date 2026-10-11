@@ -16,6 +16,7 @@ from . import __version__, audio
 from .envfile import SECRET_KEYS, parse_csv, parse_entity_map, redact, render_entity_map
 from .policy import DENIED_PREFIXES, HIGH_RISK_DOMAINS, entity_problem
 from .runtime import HttpError, Runtime, find_home, ha_request
+from .doctor import container_names
 from .term import bold, die, dim, green, heading, line, red, table, yellow
 
 STATE_LABEL = {
@@ -60,7 +61,7 @@ def _wait_ready(rt: Runtime) -> None:
     if health:
         print(green("  ✓ 网关已就绪") + f"  状态 {STATE_LABEL.get(health.get('state'), health.get('state'))}")
     else:
-        print(yellow("  ! 网关 90 秒内未就绪，Whisper 首次下载模型可能更久：has logs -f"))
+        print(yellow("  ! 网关 90 秒内未就绪，首次启动下载模型可能更久：has logs -f"))
 
 
 def cmd_up(rt: Runtime, args: argparse.Namespace) -> int:
@@ -105,7 +106,7 @@ def cmd_status(rt: Runtime, args: argparse.Namespace) -> int:
         return 0 if health else 1
     print(bold("ha-agent-speaker") + dim(f"  {rt.home}"))
     services = rt.services()
-    for name in ("whisper", "piper", "gateway"):
+    for name in container_names(rt.env()):
         state = services.get(name, "未创建")
         line("ok" if state.startswith("running") else "fail", f"{name:<8} {state}")
     if not health:
@@ -279,7 +280,7 @@ def cmd_history(rt: Runtime, args: argparse.Namespace) -> int:
 
 
 def cmd_selftest(rt: Runtime, args: argparse.Namespace) -> int:
-    print(dim("  自检：Piper→Whisper→唤醒词→大模型→HA 只读（不出声、不写设备）…"))
+    print(dim("  自检：语音合成→识别→唤醒词→大模型→HA 只读（不出声、不写设备）…"))
     res = _gateway(rt, "POST", "/api/selftest", timeout=300)
     for t in res.get("tests", []):
         detail = t.get("detail")

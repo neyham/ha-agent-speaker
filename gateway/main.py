@@ -20,6 +20,7 @@ from .config import settings
 from .listener import run_listener, status as listen_status
 from .wake_kws import kws_status
 from .pipeline import Pipeline
+from .stt_local import get_stt
 
 logging.basicConfig(
     level=logging.INFO,
@@ -31,6 +32,16 @@ WEB_DIR = Path(__file__).with_name("web")
 
 pipe = Pipeline(settings)
 _listen_task: asyncio.Task | None = None
+
+
+async def _preload_stt() -> None:
+    try:
+        await asyncio.to_thread(
+            get_stt, settings.stt_model_dir, settings.stt_language, settings.stt_threads
+        )
+    except RuntimeError as exc:
+        log.error("%s (run fetch-stt.sh or STT_ENGINE=whisper)", exc)
+        pipe.bus.emit("error", where="stt", message=str(exc)[:300])
 
 
 async def _mute_clock() -> None:
@@ -51,6 +62,9 @@ async def lifespan(_app: FastAPI):
     if pipe.privacy_muted:
         log.info("privacy mute active at startup: %s", pipe.mute.describe()["reason"])
     clock = asyncio.create_task(_mute_clock())
+    if settings.stt_engine != "whisper":
+        # Load SenseVoice now so the first command is not slowed by it.
+        asyncio.create_task(_preload_stt())
     if settings.listen_always:
         _listen_task = asyncio.create_task(run_listener(pipe, settings))
     else:

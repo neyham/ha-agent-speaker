@@ -16,7 +16,10 @@ services:
     volumes:
       - piper_data:/data
 
+  # Optional: only with STT_ENGINE=whisper and COMPOSE_PROFILES=whisper.
+  # The default STT (SenseVoice) runs inside the gateway.
   whisper:
+    profiles: ["whisper"]
     container_name: wyoming-whisper
     image: ${WHISPER_IMAGE:-rhasspy/wyoming-whisper:latest}
     restart: unless-stopped
@@ -53,6 +56,7 @@ services:
       - /etc/localtime:/etc/localtime:ro
       - ${LVA_XDG_RUNTIME_DIR}:${LVA_XDG_RUNTIME_DIR}
       - ${KWS_HOST_DIR:-./kws}:/app/kws:ro
+      - ${STT_HOST_DIR:-./stt}:/app/stt:ro
       # Writable: privacy mute survives restarts (state/mute.json).
       - ./state:/app/state
     healthcheck:
@@ -67,7 +71,6 @@ services:
       retries: 3
     depends_on:
       - piper
-      - whisper
 
 volumes:
   piper_data:

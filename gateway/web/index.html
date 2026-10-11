@@ -263,7 +263,7 @@ code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
     const items = [
       ["麦克风", L.mic_open ? "ok" : (s.privacy_muted ? "warn" : "bad")],
       ["唤醒词 KWS", s.kws?.loaded ? "ok" : "bad"],
-      ["Whisper", s.services?.whisper ? "ok" : "bad"],
+      ["语音识别", s.services?.stt ? "ok" : "bad"],
       ["Piper", s.services?.piper ? "ok" : "bad"],
       ["大模型", s.agent_configured ? "ok" : "bad"],
       ["Home Assistant", s.ha_tools ? "ok" : "warn"],
@@ -321,7 +321,7 @@ code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
       const rows = [
         ["接口", c.agent_base_url], ["模型", c.agent_model], ["思考模式", c.agent_thinking],
         ["上下文", `${c.conversation_turns} 轮 / ${c.conversation_ttl}s`], ["追问", c.follow_up ? "开" : "关"],
-        ["语音识别", `${c.whisper_uri} (${c.whisper_language})`], ["语音合成", c.piper_voice],
+        ["语音识别", `${c.stt_engine === "whisper" ? "Whisper " + c.whisper_uri : "SenseVoice"} (${c.stt_language})`], ["语音合成", c.piper_voice],
         ["麦克风", c.pulse_source], ["HA", c.ha_token_set ? c.ha_url : "未配置"],
         ["可读域", c.ha_read_domains.join(", ")], ["可写域", c.ha_write_domains.join(", ")],
         ["可写实体", c.ha_allowed_entities.map((e) => `${e.label} (${e.entity_id})`).join("，") || "无"],

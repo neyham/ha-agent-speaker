@@ -45,7 +45,7 @@ else
 fi
 cp -a "$ROOT/compose/docker-compose.yml" "$ROOT/compose/Dockerfile.gateway" "$DEST/"
 cp "$ROOT/compose/dockerignore" "$DEST/.dockerignore"
-cp -a "$ROOT/compose/fetch-kws.sh" "$ROOT/compose/enable-aec.sh" \
+cp -a "$ROOT/compose/fetch-kws.sh" "$ROOT/compose/fetch-stt.sh" "$ROOT/compose/enable-aec.sh" \
   "$ROOT/compose/kws-keywords.txt" "$DEST/"
 # Replace (not merge) source trees so files deleted upstream do not linger.
 for dir in gateway prompts hasctl bin; do
@@ -110,6 +110,7 @@ else
   fi
 fi
 "$DEST/fetch-kws.sh" "$DEST/kws"
+"$DEST/fetch-stt.sh" "$DEST/stt"
 
 if ! id -nG "$INSTALL_USER" | tr ' ' '\n' | grep -qx docker; then
   echo "NOTE: $INSTALL_USER is not in the docker group; has up/logs need it:"

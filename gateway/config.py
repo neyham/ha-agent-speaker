@@ -69,12 +69,19 @@ class Settings:
     follow_up: bool = _flag("FOLLOW_UP", "1")
     # Extra mic deafness after playback. -1 = auto (0.6s for Bluetooth sinks).
     playback_tail_ms: int = int(os.environ.get("PLAYBACK_TAIL_MS", "-1"))
+    # Speech recognition: in-process SenseVoice (default) or the Whisper container.
+    stt_engine: str = os.environ.get("STT_ENGINE", "sensevoice").strip().lower()
+    stt_model_dir: Path = Path(os.environ.get("STT_MODEL_DIR", "/app/stt/model"))
+    stt_language: str = os.environ.get("STT_LANGUAGE", "zh").strip().lower()
+    stt_threads: int = int(os.environ.get("STT_THREADS", "2"))
+    # A voice turn that waits longer than this for STT is better abandoned.
+    stt_timeout: float = float(
+        os.environ.get("STT_TIMEOUT") or os.environ.get("WHISPER_TIMEOUT") or "15"
+    )
     whisper_uri: str = os.environ.get("WHISPER_URI", "tcp://127.0.0.1:10300")
     piper_uri: str = os.environ.get("PIPER_URI", "tcp://127.0.0.1:10200")
     piper_voice: str = os.environ.get("PIPER_VOICE", "zh_CN-huayan-medium")
     whisper_language: str = os.environ.get("WHISPER_LANGUAGE", "zh")
-    # A voice turn that waits longer than this for STT is better abandoned.
-    whisper_timeout: float = float(os.environ.get("WHISPER_TIMEOUT", "15"))
     ha_url: str = os.environ.get("HA_URL", "http://127.0.0.1:8123").rstrip("/")
     ha_token: str = os.environ.get("HA_TOKEN", "")
     ha_entity_map: dict[str, str] = field(default_factory=_entity_map)
@@ -165,8 +172,10 @@ class Settings:
                 "ASR often mangles these names into same- or similar-sounding characters "
                 "(e.g. 次卧壁灯 cì wò bì dēng heard as 吃我筆燈 chī wǒ bǐ dēng). Compare the "
                 "transcript with these names by pinyin, not by characters. If exactly one "
-                "device is a close phonetic match and the action is clear, act on it. If two "
-                "or more are close, ask one short question naming them.",
+                "device is a close phonetic match, that settles the device: never ask to confirm "
+                "it. If the action (打开/关掉/调到…) is also spoken, call ha_call now; if no "
+                "action was spoken, ask which one. If two or more devices are close, ask one "
+                "short question naming them.",
             ]
         lines.append(
             "If the transcript sounds like a device command or question (开/关/调/几度/空调/灯…) "
@@ -206,8 +215,9 @@ class Settings:
             "conversation_ttl": self.conversation_ttl,
             "conversation_turns": self.conversation_turns,
             "follow_up": self.follow_up,
+            "stt_engine": self.stt_engine,
+            "stt_language": self.stt_language if self.stt_engine != "whisper" else self.whisper_language,
             "whisper_uri": self.whisper_uri,
-            "whisper_language": self.whisper_language,
             "piper_uri": self.piper_uri,
             "piper_voice": self.piper_voice,
             "ha_url": self.ha_url,

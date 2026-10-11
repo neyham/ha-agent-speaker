@@ -21,6 +21,7 @@ from .pulse import (
     tmp_wav,
     wav_pcm16_mono,
 )
+from .stt_local import get_stt
 from .wyoming_io import synthesize, transcribe_pcm
 
 log = logging.getLogger("ha_agent_speaker.pipeline")
@@ -250,16 +251,19 @@ class Pipeline:
 
     async def transcribe_file(self, path: Path) -> str:
         pcm, rate = wav_pcm16_mono(path)
-        return await transcribe_pcm(
-            self.settings.whisper_uri,
-            pcm,
-            rate,
-            language=self.settings.whisper_language,
-            timeout=self.settings.whisper_timeout,
+        s = self.settings
+        if s.stt_engine == "whisper":
+            return await transcribe_pcm(
+                s.whisper_uri, pcm, rate, language=s.whisper_language, timeout=s.stt_timeout
+            )
+        stt = await asyncio.to_thread(get_stt, s.stt_model_dir, s.stt_language, s.stt_threads)
+        # The decode thread cannot be cancelled, but the turn is not held hostage.
+        return await asyncio.wait_for(
+            asyncio.to_thread(stt.transcribe, pcm, rate), timeout=s.stt_timeout
         )
 
     async def roundtrip(self, text: str) -> dict[str, Any]:
-        """Piper → Whisper, no LLM. Checks STT/TTS engines."""
+        """Piper → STT, no LLM. Checks STT/TTS engines."""
         spoken = await self.speak(text, play=False)
         heard = await self.transcribe_file(Path(spoken["wav"]))
         Path(spoken["wav"]).unlink(missing_ok=True)

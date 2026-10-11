@@ -71,7 +71,7 @@ async def _roundtrip(
     result = await pipe.roundtrip(text)
     heard = result.get("heard") or ""
     return _row(
-        f"piper_whisper:{text}",
+        f"tts_stt:{text}",
         any(part in heard for part in expected_parts),
         {"heard": heard},
     )

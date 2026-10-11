@@ -22,6 +22,7 @@ from . import __version__
 from .config import Settings
 from .listener import status as listen_status
 from .pipeline import Busy, Pipeline
+from .stt_local import stt_status
 from .wake_kws import kws_status
 
 STARTED_AT = time.time()
@@ -65,10 +66,13 @@ async def service_status(settings: Settings) -> dict[str, Any]:
     now = time.monotonic()
     if now - _SERVICE_CACHE["at"] < 5:
         return _SERVICE_CACHE["data"]
-    whisper, piper = await asyncio.gather(
-        _tcp_ok(settings.whisper_uri), _tcp_ok(settings.piper_uri)
-    )
-    data = {"whisper": whisper, "piper": piper}
+    if settings.stt_engine == "whisper":
+        stt, piper = await asyncio.gather(
+            _tcp_ok(settings.whisper_uri), _tcp_ok(settings.piper_uri)
+        )
+    else:
+        stt, piper = stt_status()["loaded"], await _tcp_ok(settings.piper_uri)
+    data = {"stt": stt, "piper": piper, "stt_engine": settings.stt_engine}
     _SERVICE_CACHE.update(at=now, data=data)
     return data
 
