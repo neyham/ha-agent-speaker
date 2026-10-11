@@ -8,7 +8,7 @@ Runtime services use host networking because the gateway needs the logged-in
 user's Pulse socket and may need to reach HA on localhost:
 
 - Piper: `tcp://127.0.0.1:10200`
-- Whisper: `tcp://127.0.0.1:10300`
+- Whisper (optional profile, `STT_ENGINE=whisper`): `tcp://127.0.0.1:10300`
 - gateway HTTP: `http://127.0.0.1:18080`
 
 The HTTP gateway binds localhost by default. If remote access is required, put

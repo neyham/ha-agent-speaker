@@ -8,7 +8,7 @@ description: Install or maintain this Linux local-microphone voice agent with op
 Use the Linux device itself as a smart-speaker-like voice endpoint:
 
 ```text
-local mic → 小爱同学 KWS → Whisper → fast agent → Piper → local speaker
+local mic → 小爱同学 KWS → SenseVoice STT → fast agent → Piper → local speaker
                                       └→ Home Assistant REST tools (optional)
 ```
 

@@ -4,7 +4,7 @@ The Linux host is the physical voice endpoint. The agent is the brain. Home
 Assistant is a tool bus, not the speech router.
 
 ```text
-microphone → KWS → command recorder → Whisper → gateway → fast agent
+microphone → KWS → command recorder → SenseVoice STT → gateway → fast agent
                                                         └→ HA REST tools
 speaker   ← default Pulse/PipeWire sink ← Piper ← short spoken reply
 ```
@@ -22,7 +22,7 @@ speaker   ← default Pulse/PipeWire sink ← Piper ← short spoken reply
   model prompt, is the physical-action security boundary.
 - After the reply, the gateway may re-open the command window when the reply
   is a question (`FOLLOW_UP`). This happens after the agent, never in front of
-  it. Whisper silence hallucinations (subtitle credits) are dropped as unusable
+  it. STT silence hallucinations (subtitle credits) are dropped as unusable
   ASR, the same category as speaker-echo rejection.
 
 ## Gateway internals
@@ -74,7 +74,7 @@ keeps playback local and the model/tool layer replaceable.
 |---|---|
 | PipeWire/PulseAudio | Host microphone and default speaker |
 | sherpa-onnx KWS | Always-on wake detection |
-| Wyoming Whisper | Chinese command transcription after wake |
+| SenseVoice (in gateway) | Command transcription after wake; Wyoming Whisper is optional (`STT_ENGINE=whisper`) |
 | gateway | State machine, agent tool loop, HA safety, local playback |
 | OpenAI-compatible flash model | Language understanding and tool selection |
 | Wyoming Piper | Short local Chinese speech synthesis |

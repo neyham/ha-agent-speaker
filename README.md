@@ -27,7 +27,7 @@ gateway enforces itself instead of trusting the prompt.
 ## Highlights
 
 - **The device is the speaker.** Audio is captured and played on the Linux host's own PipeWire/PulseAudio. It does not go through HA Assist, ESPHome satellites, or network speakers.
-- **Local voice stack.** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) wake word, [Whisper](https://github.com/rhasspy/wyoming-faster-whisper) STT, and [Piper](https://github.com/rhasspy/wyoming-piper) TTS all run on the box. Only the transcript text goes to the model.
+- **Local voice stack.** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) wake word and [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) STT run inside the gateway, and [Piper](https://github.com/rhasspy/wyoming-piper) TTS runs alongside it. Only the transcript text goes to the model. Whisper is an optional STT engine.
 - **Any OpenAI-compatible model.** Built for flash-tier models with thinking disabled. A turn takes about 2–4 s end to end on a laptop CPU.
 - **Safe by default.** HA writes are off until you allow-list entities. Each write must pass both an entity allow-list and a domain allow-list. Locks, alarms, cameras, scripts, and automations are blocked in code.
 - **Natural conversation.** Short multi-turn memory handles follow-ups like "a bit warmer". When the reply is a question, the device keeps listening without a second wake word.
@@ -39,14 +39,14 @@ gateway enforces itself instead of trusting the prompt.
 ```mermaid
 flowchart LR
     mic(["🎙 Microphone"]) --> kws["Wake word<br/>sherpa-onnx"]
-    kws -->|after wake| stt["Whisper<br/>(local)"]
+    kws -->|after wake| stt["SenseVoice<br/>(local)"]
     stt -->|text| agent["LLM agent<br/>OpenAI-compatible"]
     agent <-->|"tools · allow-listed"| ha[("Home Assistant<br/>REST, optional")]
     agent -->|short reply| tts["Piper<br/>(local)"]
     tts --> spk(["🔊 Speaker"])
 ```
 
-Three containers run with host networking bound to `127.0.0.1`: `whisper`, `piper`, and `gateway`.
+Two containers run with host networking bound to `127.0.0.1`: `piper` and `gateway` (plus `whisper` if you choose that engine).
 The gateway owns the microphone loop, the turn state machine, the HA tool executor, and the admin API.
 See [references/architecture.md](references/architecture.md).
 
@@ -56,12 +56,12 @@ See [references/architecture.md](references/architecture.md).
 |---|---|
 | OS | Linux (amd64 / arm64) with a PipeWire or PulseAudio user session |
 | Runtime | Docker Engine + Compose v2; the install user is in the `docker` group |
-| Memory | ≥ 8 GB (Whisper `small` uses about 2–3 GB) |
+| Memory | 4 GB: the default stack uses about 0.6 GB (gateway with wake word and SenseVoice, plus Piper). Whisper `small` needs 8 GB |
 | Model | Any OpenAI-compatible Chat Completions endpoint with tool calling |
 | Optional | A running Home Assistant and a long-lived token for a non-admin user |
 
-> The default voice stack is Chinese: wake phrase **小爱同学**, Whisper `zh`, and the Piper `zh_CN-huayan-medium` voice.
-> Whisper and Piper support other languages through `.env`. The bundled wake-word model is Chinese-only.
+> The default voice stack is Chinese: wake phrase **小爱同学**, SenseVoice `zh`, and the Piper `zh_CN-huayan-medium` voice.
+> SenseVoice also recognizes English, Japanese, Korean, and Cantonese (`STT_LANGUAGE`), and Piper has voices for many languages. The bundled wake-word model is Chinese-only.
 
 ## Quick start
 
@@ -131,7 +131,7 @@ An empty domain list means none. It never falls back to the defaults.
 | Stage | What happens to your voice |
 |---|---|
 | Before the wake word | Kept in memory for the local wake-word model only. Never recorded, uploaded, or written to disk. |
-| After the wake word | That one utterance goes to a temporary WAV for local Whisper and is deleted right after. Only the **text** is sent to `AGENT_BASE_URL`. |
+| After the wake word | That one utterance goes to a temporary WAV for local speech recognition and is deleted right after. Only the **text** is sent to `AGENT_BASE_URL`. |
 | Logs | Record transcript length, not content (`stt=<6字>`). Set `LOG_TRANSCRIPTS=1` to log the text while debugging. |
 | History | The last `HISTORY_TURNS` turns stay in memory and are cleared on restart. `0` keeps none. |
 | Mute | `has mute` stops the capture process; it does not just ignore the audio. `MUTE_SCHEDULE=23:00-07:00` mutes nightly, and `has unmute` overrides only the current window. |
@@ -148,7 +148,7 @@ All settings live in `/srv/ha-agent-speaker/.env`, mode 600. [`compose/env.examp
 | `AGENT_THINKING` | `disabled` | Keep reasoning off for voice; `omit` for providers without the field |
 | `CONVERSATION_TTL` / `CONVERSATION_TURNS` | `120` / `4` | Multi-turn memory window |
 | `FOLLOW_UP` | `1` | Keep listening after a question reply |
-| `WHISPER_MODEL` / `WHISPER_TIMEOUT` | `small` / `15` | STT model; give up on a stalled transcription after this many seconds |
+| `STT_ENGINE` / `STT_LANGUAGE` / `STT_TIMEOUT` | `sensevoice` / `zh` / `15` | Speech recognition; give up on a stalled transcription after this many seconds. `whisper` also needs `COMPOSE_PROFILES=whisper` |
 | `PULSE_SOURCE` / `PULSE_SOURCE_VOLUME` | system default | Pin the microphone and its gain |
 | `HA_ALLOWED_ENTITIES` | empty | `entity_id:spoken name,…` write allow-list |
 | `HA_READ_DOMAINS` / `HA_WRITE_DOMAINS` | see above | Domain allow-lists |
@@ -164,8 +164,8 @@ Start with `has doctor`. It checks the runtime, audio, model files, containers, 
 | Symptom | Likely cause |
 |---|---|
 | Wake word never triggers | Mic level stays below the threshold, or the wrong input is selected. Use `has monitor` and `has setup --only audio`. |
-| Wakes, then misunderstands | Gain too high (laptop boost); `has doctor` flags clipping. Subtitle-style Whisper hallucinations are discarded automatically. |
-| Recognition is suddenly slow | CPU throttling or swapping; `has doctor` flags a CPU running below its hardware minimum. Turns that stall longer than `WHISPER_TIMEOUT` are cancelled and the speaker says so. |
+| Wakes, then misunderstands | Gain too high (laptop boost); `has doctor` flags clipping. Subtitle-style hallucinations ("字幕by…") are discarded automatically. |
+| Recognition is suddenly slow | CPU throttling or swapping; `has doctor` flags a CPU running below its hardware minimum. Turns that stall longer than `STT_TIMEOUT` are cancelled and the speaker says so. |
 | Chats fine, but cannot control devices | `has doctor` checks every allow-listed entity against HA and the policy. |
 
 ## Development
@@ -187,7 +187,7 @@ tests/       unit tests (no audio hardware or credentials needed)
 
 ## Acknowledgements
 
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [wyoming-faster-whisper](https://github.com/rhasspy/wyoming-faster-whisper) · [wyoming-piper](https://github.com/rhasspy/wyoming-piper) · [Home Assistant](https://www.home-assistant.io/)
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) · [wyoming-faster-whisper](https://github.com/rhasspy/wyoming-faster-whisper) · [wyoming-piper](https://github.com/rhasspy/wyoming-piper) · [Home Assistant](https://www.home-assistant.io/)
 
 ## License
 

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0 — 2026-10-11
+
+### Changed
+
+- **Default speech recognition is now SenseVoice** (sherpa-onnx, int8, in the
+  gateway process). On Piper-voiced household commands on a laptop CPU it had
+  19–24% character error rate (clean / noisy / far-field) against 50–67% for
+  Whisper small, at 0.6 s instead of 4.5 s per utterance, and the stack's
+  memory dropped from ~2 GB to ~0.6 GB. Whisper stays available with
+  `STT_ENGINE=whisper` and `COMPOSE_PROFILES=whisper`. `STT_TIMEOUT` replaces
+  `WHISPER_TIMEOUT` (still read as a fallback). The installer downloads the
+  model with `fetch-stt.sh`.
+- A transcript that sounds like exactly one controllable device is acted on
+  instead of confirmed; clarifying questions offer full phrases, since
+  one-syllable answers ("关") were misheard. A bare device name with no action
+  is asked about, not executed.
+- The `ha_call` tool description states that `domain` is the entity_id
+  prefix; the model kept trying `light.turn_on` on a lamp exposed as
+  `switch.*` and only succeeded on retry.
+
+### Fixed
+
+- The listener injected 0.5 s of synthetic silence into the wake-word stream
+  at every energy dip, which split "小爱同学" when the speaker paused or room
+  noise was high (8/10 vs 10/10 detections on the same real recording).
+- `kws-keywords.txt` used `/2.5/0.03`, which sherpa-onnx treats as part of the
+  label, not as boost/threshold. Replaced with the plain keyword; behaviour is
+  unchanged.
+
 ## 0.3.0 — 2026-10-11
 
 ### Added

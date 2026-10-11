@@ -29,7 +29,7 @@ Home Assistant 是可选的工具集，大模型可以调用它，但前面有�
 ## 特性
 
 - **本机就是音箱**：在 Linux 主机自己的 PipeWire/PulseAudio 上录音和播放。不经过 HA Assist、ESPHome 卫星，也不转发到网络音箱。
-- **本地语音链路**：唤醒词用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)，识别用 [Whisper](https://github.com/rhasspy/wyoming-faster-whisper)，合成用 [Piper](https://github.com/rhasspy/wyoming-piper)，全部在本机运行。发给大模型的只有识别出的文字。
+- **本地语音链路**：唤醒词用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)，识别用 [SenseVoice](https://github.com/FunAudioLLM/SenseVoice)，两者都在网关进程里运行；合成用 [Piper](https://github.com/rhasspy/wyoming-piper)，也在本机。发给大模型的只有识别出的文字。Whisper 保留为可选识别引擎。
 - **任意 OpenAI 兼容模型**：按 flash 级模型并关闭思考来设计，在笔记本 CPU 上一轮对话约 2–4 秒。
 - **默认安全**：在你把实体加入白名单之前，HA 写操作一律禁止。每次写操作都要同时通过实体白名单和域白名单。门锁、安防、摄像头、脚本、自动化在代码层面硬封禁。
 - **自然对话**：保留短期多轮记忆，"再调高一点"这类追问能接上。回复是问句时，不用再说唤醒词就会继续听。
@@ -41,14 +41,14 @@ Home Assistant 是可选的工具集，大模型可以调用它，但前面有�
 ```mermaid
 flowchart LR
     mic(["🎙 麦克风"]) --> kws["唤醒词<br/>sherpa-onnx"]
-    kws -->|唤醒后| stt["Whisper<br/>本地识别"]
+    kws -->|唤醒后| stt["SenseVoice<br/>本地识别"]
     stt -->|文字| agent["大模型 Agent<br/>OpenAI 兼容"]
     agent <-->|"工具调用 · 白名单"| ha[("Home Assistant<br/>REST，可选")]
     agent -->|简短回复| tts["Piper<br/>本地合成"]
     tts --> spk(["🔊 扬声器"])
 ```
 
-一共三个容器：`whisper`、`piper`、`gateway`，都使用 host 网络，并且只监听 `127.0.0.1`。网关负责：
+默认两个容器：`piper` 和 `gateway`（选用 Whisper 时再加一个 `whisper`），都使用 host 网络，并且只监听 `127.0.0.1`。网关负责：
 
 - 麦克风监听循环
 - 对话状态机
@@ -63,12 +63,12 @@ flowchart LR
 |---|---|
 | 系统 | Linux（amd64 / arm64），需要 PipeWire 或 PulseAudio 用户会话 |
 | 运行时 | Docker Engine + Compose v2，安装用户需在 `docker` 组 |
-| 内存 | 至少 8 GB（Whisper `small` 约占 2–3 GB） |
+| 内存 | 4 GB 即可：默认整套约占 0.6 GB（网关含唤醒词和 SenseVoice，加上 Piper）；改用 Whisper `small` 需要 8 GB |
 | 模型 | 任意支持工具调用的 OpenAI 兼容 Chat Completions 接口 |
 | 可选 | 正在运行的 Home Assistant，以及一个非管理员用户的长期令牌 |
 
-> 默认语音链路是中文：唤醒词 **小爱同学**、Whisper 识别语言 `zh`、Piper 音色 `zh_CN-huayan-medium`。
-> Whisper 和 Piper 可以在 `.env` 里切换语言；内置的唤醒词模型只支持中文。
+> 默认语音链路是中文：唤醒词 **小爱同学**、SenseVoice 识别语言 `zh`、Piper 音色 `zh_CN-huayan-medium`。
+> SenseVoice 还能识别英语、日语、韩语、粤语（`STT_LANGUAGE`），Piper 也有多种语言的音色；内置的唤醒词模型只支持中文。
 
 ## 快速开始
 
@@ -136,7 +136,7 @@ has disallow light.study_ceiling --apply
 | 阶段 | 你的声音去了哪里 |
 |---|---|
 | 唤醒前 | 只在内存里供本地唤醒词模型判断，不录音、不上传、不写盘 |
-| 唤醒后 | 这一句写成临时 WAV 交给本机 Whisper，识别完立即删除；只有**文字**发给 `AGENT_BASE_URL` |
+| 唤醒后 | 这一句写成临时 WAV 交给本机识别，识别完立即删除；只有**文字**发给 `AGENT_BASE_URL` |
 | 日志 | 只记字数（`stt=<6字>`）；排查问题时设 `LOG_TRANSCRIPTS=1` 才记原文 |
 | 历史 | 最近 `HISTORY_TURNS` 轮只在内存里，重启即清空；设 `0` 则一条不留 |
 | 静音 | `has mute` 会停掉录音进程，而不是"听了不处理"；`MUTE_SCHEDULE=23:00-07:00` 每晚自动静音，`has unmute` 只越过当前时段 |
@@ -153,7 +153,7 @@ has disallow light.study_ceiling --apply
 | `AGENT_THINKING` | `disabled` | 语音场景关闭思考；接口不认这个字段时设为 `omit` |
 | `CONVERSATION_TTL` / `CONVERSATION_TURNS` | `120` / `4` | 多轮记忆窗口 |
 | `FOLLOW_UP` | `1` | 回复是问句时继续听 |
-| `WHISPER_MODEL` / `WHISPER_TIMEOUT` | `small` / `15` | 识别模型；识别卡住超过这个秒数就放弃 |
+| `STT_ENGINE` / `STT_LANGUAGE` / `STT_TIMEOUT` | `sensevoice` / `zh` / `15` | 语音识别；识别卡住超过这个秒数就放弃。改用 `whisper` 时还要设 `COMPOSE_PROFILES=whisper` |
 | `PULSE_SOURCE` / `PULSE_SOURCE_VOLUME` | 系统默认 | 固定麦克风设备和增益 |
 | `HA_ALLOWED_ENTITIES` | 空 | 写白名单，格式 `entity_id:口语名,…` |
 | `HA_READ_DOMAINS` / `HA_WRITE_DOMAINS` | 见上文 | 域白名单 |
@@ -169,8 +169,8 @@ has disallow light.study_ceiling --apply
 | 现象 | 常见原因 |
 |---|---|
 | 唤醒没反应 | 电平到不了阈值，或者选错了输入设备。用 `has monitor` 查看，用 `has setup --only audio` 重新选择 |
-| 能唤醒但乱识别 | 增益过高（笔记本常见），`has doctor` 会报削波。Whisper 幻听出的"字幕by…"之类文本会被自动丢弃 |
-| 识别突然很慢 | CPU 被降频或者内存在换页，`has doctor` 能查出 CPU 低于硬件最低频率。超过 `WHISPER_TIMEOUT` 的识别会被放弃，并语音提示 |
+| 能唤醒但乱识别 | 增益过高（笔记本常见），`has doctor` 会报削波。识别幻听出的"字幕by…"之类文本会被自动丢弃 |
+| 识别突然很慢 | CPU 被降频或者内存在换页，`has doctor` 能查出 CPU 低于硬件最低频率。超过 `STT_TIMEOUT` 的识别会被放弃，并语音提示 |
 | 能聊天但控制不了设备 | `has doctor` 会逐个检查白名单实体在 HA 里是否存在、是否被策略拦截 |
 
 ## 开发
@@ -194,7 +194,7 @@ tests/       单元测试（不需要音频硬件或密钥）
 
 ## 致谢
 
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [wyoming-faster-whisper](https://github.com/rhasspy/wyoming-faster-whisper) · [wyoming-piper](https://github.com/rhasspy/wyoming-piper) · [Home Assistant](https://www.home-assistant.io/)
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) · [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) · [wyoming-faster-whisper](https://github.com/rhasspy/wyoming-faster-whisper) · [wyoming-piper](https://github.com/rhasspy/wyoming-piper) · [Home Assistant](https://www.home-assistant.io/)
 
 ## 许可证
 
