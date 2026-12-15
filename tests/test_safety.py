@@ -59,6 +59,18 @@ class SafetyTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "domain is not enabled for voice writes")
 
+    def test_offline_device_write_is_reported_as_failure(self) -> None:
+        settings = Settings(
+            ha_entity_map={"switch.lamp": "Lamp"},
+            ha_write_domains={"switch"},
+        )
+        ha = HomeAssistant(settings)
+        ha._fetch_state = lambda eid: {"ok": True, "entity_id": eid, "state": "unavailable"}
+        # No HA_URL reachable: the call must short-circuit before any POST.
+        result = ha.call("switch", "turn_on", "switch.lamp")
+        self.assertFalse(result["ok"])
+        self.assertIn("offline", result["error"])
+
     def test_read_domain_policy_blocks_unlisted_domain_without_network(self) -> None:
         settings = Settings(
             ha_entity_map={},

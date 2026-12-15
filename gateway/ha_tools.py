@@ -304,6 +304,14 @@ class HomeAssistant:
                 return {"ok": False, "error": "temperature out of range"}
             payload["temperature"] = temp
         before = self._fetch_state(entity_id)
+        if before.get("state") == "unavailable":
+            # HA still answers 200 to a service call on an offline device, so
+            # an ok here would let the agent claim a change that never happened.
+            return {
+                "ok": False,
+                "error": "device is offline (unavailable in Home Assistant); nothing was changed",
+                "before": before,
+            }
         url = f"{self.settings.ha_url}/api/services/{domain}/{service}"
         with httpx.Client(timeout=8.0) as client:
             r = client.post(
@@ -319,6 +327,13 @@ class HomeAssistant:
             }
         after = self._fetch_state(entity_id)
         log.info("ha_call %s.%s %s before=%s after=%s", domain, service, entity_id, before, after)
+        if after.get("state") == "unavailable":
+            return {
+                "ok": False,
+                "error": "device went offline (unavailable in Home Assistant); change not confirmed",
+                "before": before,
+                "after": after,
+            }
         return {"ok": True, "before": before, "after": after}
 
     def dispatch(
