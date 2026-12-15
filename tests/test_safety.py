@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
+
+import httpx
 
 from gateway.config import Settings
 from gateway.ha_tools import HomeAssistant, _read_blocked, _write_blocked, tools_for
@@ -70,6 +73,36 @@ class SafetyTests(unittest.TestCase):
         result = ha.call("switch", "turn_on", "switch.lamp")
         self.assertFalse(result["ok"])
         self.assertIn("offline", result["error"])
+
+    def test_missing_entity_404_write_is_reported_as_failure(self) -> None:
+        settings = Settings(
+            ha_entity_map={"switch.lamp": "Lamp"},
+            ha_write_domains={"switch"},
+        )
+        ha = HomeAssistant(settings)
+        ha._fetch_state = lambda _eid: {"ok": False, "error": "HA HTTP 404"}
+        result = ha.call("switch", "turn_on", "switch.lamp")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["error"], "HA HTTP 404")
+
+    def test_network_error_returns_failure_instead_of_raising(self) -> None:
+        settings = Settings(
+            ha_url="http://127.0.0.1:1",
+            ha_entity_map={"switch.lamp": "Lamp"},
+            ha_read_domains={"switch"},
+            ha_write_domains={"switch"},
+        )
+        ha = HomeAssistant(settings)
+        with patch("gateway.ha_tools.httpx.Client.get", side_effect=httpx.ConnectError("down")):
+            read_res = ha.get_state("switch.lamp")
+            search_res = ha.search("lamp")
+            call_res = ha.call("switch", "turn_on", "switch.lamp")
+        self.assertFalse(read_res["ok"])
+        self.assertIn("ConnectError", read_res["error"])
+        self.assertFalse(search_res["ok"])
+        self.assertIn("ConnectError", search_res["error"])
+        self.assertFalse(call_res["ok"])
+        self.assertIn("ConnectError", call_res["error"])
 
     def test_read_domain_policy_blocks_unlisted_domain_without_network(self) -> None:
         settings = Settings(

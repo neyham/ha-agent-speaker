@@ -201,8 +201,12 @@ class HomeAssistant:
         if len(q) < 1:
             return {"ok": False, "error": "empty query"}
         url = f"{self.settings.ha_url}/api/states"
-        with httpx.Client(timeout=12.0) as client:
-            r = client.get(url, headers=self._headers())
+        try:
+            with httpx.Client(timeout=12.0) as client:
+                r = client.get(url, headers=self._headers())
+        except httpx.HTTPError as exc:
+            log.warning("ha_search request failed: %s", exc)
+            return {"ok": False, "error": f"HA unreachable ({exc.__class__.__name__})"}
         if r.status_code >= 400:
             return {"ok": False, "error": f"HA HTTP {r.status_code}"}
         want_temp = any(w in q for w in ("温度", "多少度", "几度", "室温", "室内"))
@@ -260,8 +264,12 @@ class HomeAssistant:
     def _fetch_state(self, entity_id: str) -> dict[str, Any]:
         """Unchecked read. Only for ha_call's before/after of a vetted entity."""
         url = f"{self.settings.ha_url}/api/states/{entity_id}"
-        with httpx.Client(timeout=8.0) as client:
-            r = client.get(url, headers=self._headers())
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                r = client.get(url, headers=self._headers())
+        except httpx.HTTPError as exc:
+            log.warning("ha_get_state %s failed: %s", entity_id, exc)
+            return {"ok": False, "error": f"HA unreachable ({exc.__class__.__name__})"}
         if r.status_code >= 400:
             return {"ok": False, "error": f"HA HTTP {r.status_code}"}
         return self._summarize(r.json())
@@ -304,6 +312,8 @@ class HomeAssistant:
                 return {"ok": False, "error": "temperature out of range"}
             payload["temperature"] = temp
         before = self._fetch_state(entity_id)
+        if not before.get("ok"):
+            return {**before, "before": before}
         if before.get("state") == "unavailable":
             # HA still answers 200 to a service call on an offline device, so
             # an ok here would let the agent claim a change that never happened.
@@ -313,12 +323,20 @@ class HomeAssistant:
                 "before": before,
             }
         url = f"{self.settings.ha_url}/api/services/{domain}/{service}"
-        with httpx.Client(timeout=8.0) as client:
-            r = client.post(
-                url,
-                headers=self._headers(),
-                json=payload,
-            )
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                r = client.post(
+                    url,
+                    headers=self._headers(),
+                    json=payload,
+                )
+        except httpx.HTTPError as exc:
+            log.warning("ha_call %s.%s %s failed: %s", domain, service, entity_id, exc)
+            return {
+                "ok": False,
+                "error": f"HA unreachable ({exc.__class__.__name__})",
+                "before": before,
+            }
         if r.status_code >= 400:
             return {
                 "ok": False,
@@ -327,6 +345,8 @@ class HomeAssistant:
             }
         after = self._fetch_state(entity_id)
         log.info("ha_call %s.%s %s before=%s after=%s", domain, service, entity_id, before, after)
+        if not after.get("ok"):
+            return {**after, "before": before, "after": after}
         if after.get("state") == "unavailable":
             return {
                 "ok": False,
