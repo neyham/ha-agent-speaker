@@ -6,7 +6,7 @@
 
 [![check](https://github.com/neyham/ha-agent-speaker/actions/workflows/check.yml/badge.svg)](https://github.com/neyham/ha-agent-speaker/actions/workflows/check.yml)
 [![release](https://img.shields.io/github/v/release/neyham/ha-agent-speaker?sort=semver)](https://github.com/neyham/ha-agent-speaker/releases)
-[![license](https://img.shields.io/github/license/neyham/ha-agent-speaker)](LICENSE)
+[![license](https://img.shields.io/badge/license-MITNC--1.0-blue)](LICENSE)
 ![python](https://img.shields.io/badge/python-3.12-3776AB)
 ![platform](https://img.shields.io/badge/platform-linux%20amd64%20%7C%20arm64-555)
 
@@ -191,4 +191,4 @@ tests/       unit tests (no audio hardware or credentials needed)
 
 ## License
 
-[MIT](LICENSE)
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE) covers project code and documentation owned by neyham. Prior MIT grants and third-party terms remain in effect.

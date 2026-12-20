@@ -198,4 +198,4 @@ tests/       单元测试（不需要音频硬件或密钥）
 
 ## 许可证
 
-[MIT](LICENSE)
+自本次许可变更起，neyham 拥有权利的项目代码和文档采用 [MIT + NO CLAUDE (MITNC-1.0)](LICENSE)。此前授予的 MIT 许可和第三方条款继续有效。
