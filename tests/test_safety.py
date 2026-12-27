@@ -10,6 +10,37 @@ from gateway.ha_tools import HomeAssistant, _read_blocked, _write_blocked, tools
 
 
 class SafetyTests(unittest.TestCase):
+    def _write(self, domain, service, states, data=None, posts=1):
+        eid = domain + ".safe"
+        ha = HomeAssistant(Settings(ha_entity_map={eid: "test"}, ha_write_domains={domain}))
+        with patch.object(ha, "_fetch_state", side_effect=[{"ok": True, **s} for s in states]), \
+             patch("gateway.ha_tools.time.sleep"), \
+             patch("gateway.ha_tools.httpx.Client.post", return_value=httpx.Response(200)) as post:
+            result = ha.call(domain, service, eid, data)
+        self.assertEqual(post.call_count, posts)
+        return result
+
+    def test_http_success_does_not_confirm_change(self):
+        for state in ("off", "unknown", "unavailable", None):
+            result = self._write("switch", "turn_on", [{"state": "off"}] + [{"state": state}] * 3)
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["unconfirmed"])
+            self.assertEqual(result["after"]["state"], state)
+
+    def test_delayed_toggle_reads_again_and_never_reposts(self):
+        self.assertTrue(self._write("light", "toggle", [{"state": s} for s in ("on", "on", "off")])["ok"])
+        self.assertFalse(self._write("switch", "toggle", [{"state": "unknown"}], posts=0)["ok"])
+
+    def test_climate_checks_setpoint_not_room_temperature(self):
+        old = {"state": "cool", "temperature": 25, "current_temperature": 22}
+        self.assertFalse(self._write("climate", "set_temperature", [old] * 4, {"temperature": 22})["ok"])
+        self.assertTrue(self._write("climate", "set_temperature", [old, dict(old, temperature=22)], {"temperature": 22})["ok"])
+        self.assertTrue(self._write("climate", "set_hvac_mode", [old, {"state": "heat"}], {"hvac_mode": "heat"})["ok"])
+
+    def test_cover_motion_and_button_dispatch(self):
+        self.assertTrue(self._write("cover", "open_cover", [{"state": "closed"}, {"state": "opening"}])["ok"])
+        self.assertTrue(self._write("button", "press", [{"state": "unknown"}] * 2)["dispatched_only"])
+
     def test_public_default_has_no_write_entities(self) -> None:
         settings = Settings(ha_entity_map={})
         self.assertEqual(settings.ha_allowed_entities, [])

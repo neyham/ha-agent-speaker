@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from typing import Any
 
 import httpx
@@ -167,6 +168,28 @@ def _compact(text: str) -> str:
     return re.sub(r"[\s_\-，,。．.！!？?、]+", "", (text or "")).lower()
 
 
+def _confirmed(domain: str, service: str, payload: dict, before: dict, after: dict) -> bool:
+    state = after.get("state")
+    if not state or state in ("unknown", "unavailable"):
+        return False
+    if service == "toggle":
+        return (before.get("state"), state) in (("on", "off"), ("off", "on"))
+    if service == "set_temperature":
+        try:
+            return abs(float(after["temperature"]) - payload["temperature"]) < 0.01
+        except (TypeError, ValueError, KeyError):
+            return False
+    if service == "set_hvac_mode":
+        return state == payload["hvac_mode"]
+    if service == "turn_on" and domain == "climate":
+        return state in {"heat", "cool", "heat_cool", "dry", "fan_only", "auto", "on"}
+    return state in {
+        "turn_on": ("on",), "turn_off": ("off",),
+        "open_cover": ("opening", "open"), "close_cover": ("closing", "closed"),
+        "stop_cover": ("open", "closed"),
+    }.get(service, ())
+
+
 class HomeAssistant:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -308,7 +331,7 @@ class HomeAssistant:
                 temp = float(extra.get("temperature"))
             except (TypeError, ValueError):
                 return {"ok": False, "error": "temperature required"}
-            if temp < 16 or temp > 32:
+            if not 16 <= temp <= 32:
                 return {"ok": False, "error": "temperature out of range"}
             payload["temperature"] = temp
         before = self._fetch_state(entity_id)
@@ -322,6 +345,8 @@ class HomeAssistant:
                 "error": "device is offline (unavailable in Home Assistant); nothing was changed",
                 "before": before,
             }
+        if service == "toggle" and before.get("state") not in ("on", "off"):
+            return {"ok": False, "error": "cannot toggle from an unknown state", "before": before}
         url = f"{self.settings.ha_url}/api/services/{domain}/{service}"
         try:
             with httpx.Client(timeout=8.0) as client:
@@ -335,26 +360,32 @@ class HomeAssistant:
             return {
                 "ok": False,
                 "error": f"HA unreachable ({exc.__class__.__name__})",
+                "unconfirmed": True,
                 "before": before,
             }
-        if r.status_code >= 400:
+        if not r.is_success:
             return {
                 "ok": False,
                 "error": f"HA HTTP {r.status_code}",
                 "before": before,
             }
-        after = self._fetch_state(entity_id)
-        log.info("ha_call %s.%s %s before=%s after=%s", domain, service, entity_id, before, after)
-        if not after.get("ok"):
-            return {**after, "before": before, "after": after}
-        if after.get("state") == "unavailable":
-            return {
-                "ok": False,
-                "error": "device went offline (unavailable in Home Assistant); change not confirmed",
-                "before": before,
-                "after": after,
-            }
-        return {"ok": True, "before": before, "after": after}
+        # A 2xx response acknowledges dispatch. Only repeat reads, never the write.
+        for delay in (0, 0.2, 0.5):
+            if delay:
+                time.sleep(delay)
+            after = self._fetch_state(entity_id)
+            if not after.get("ok") or after.get("state") == "unavailable":
+                break
+            if service == "press":
+                # Buttons expose a last-pressed timestamp, not the effect of the automation.
+                return {"ok": True, "dispatched_only": True, "before": before, "after": after}
+            if _confirmed(domain, service, payload, before, after):
+                return {"ok": True, "before": before, "after": after}
+        return {
+            "ok": False, "unconfirmed": True,
+            "error": after.get("error") or "target state not confirmed; do not repeat the command",
+            "before": before, "after": after,
+        }
 
     def dispatch(
         self, name: str, args: dict[str, Any], allow_write: bool = True

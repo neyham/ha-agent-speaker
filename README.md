@@ -123,7 +123,10 @@ The gateway's tool executor enforces the policy. The prompt cannot loosen it.
 | Write | The entity is in `HA_ALLOWED_ENTITIES` **and** its domain is in `HA_WRITE_DOMAINS` (default `light,climate,fan`) **and** the service is on a built-in list |
 | Never | `lock`, `alarm_control_panel`, `camera`, `automation`, `script`, `media_player`, `person`, `device_tracker`, `remote`, `siren`, and anything in `HA_DENIED_ENTITIES` |
 
-Each write records the entity's state before and after the call.
+Each write checks the entity before and after dispatch. If the target state lags,
+the gateway retries the read twice (200 ms, then 500 ms). An unconfirmed
+write blocks repeat commands to that entity for the rest of the turn.
+Cover motion confirms a start. A button press confirms dispatch only.
 An empty domain list means none. It never falls back to the defaults.
 
 ## Privacy

@@ -213,7 +213,16 @@ class Agent:
                     except json.JSONDecodeError:
                         args = {}
                     t1 = time.perf_counter()
-                    result = self.ha.dispatch(tc.function.name, args, allow_write=not isolated)
+                    # A second toggle after a slow acknowledgment could undo the first.
+                    uncertain = tc.function.name == "ha_call" and any(
+                        step["tool"] == "ha_call" and step["result"].get("unconfirmed")
+                        and step["args"].get("entity_id") == args.get("entity_id")
+                        for step in trace
+                    )
+                    if uncertain:
+                        result = {"ok": False, "error": "previous write still unconfirmed"}
+                    else:
+                        result = self.ha.dispatch(tc.function.name, args, allow_write=not isolated)
                     step = {
                         "tool": tc.function.name,
                         "args": args,
@@ -233,10 +242,13 @@ class Agent:
                 continue
             speech = sanitize_speech(msg.content or "")
             break
-        if not speech and trace:
+        writes = [step["result"] for step in trace if step["tool"] == "ha_call"]
+        if any(write.get("unconfirmed") for write in writes):
+            speech = "还没确认设备状态，请检查一下。"
+        elif not speech and trace:
             # Out of rounds without a final answer. Only claim success if a
             # write actually went through; never "好的" after only refusals.
-            wrote = any(s["tool"] == "ha_call" and (s["result"] or {}).get("ok") for s in trace)
+            wrote = bool(writes) and all(write.get("ok") for write in writes)
             speech = "好的。" if wrote else TOOLS_FAILED_SPEECH
         if not isolated:
             # Remember this turn as it really happened, tool calls included.

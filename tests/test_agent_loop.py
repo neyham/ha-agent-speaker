@@ -96,6 +96,13 @@ class ExhaustedRoundsTests(unittest.TestCase):
         self.assertEqual(result["rounds"], 5)
         self.assertEqual(result["speech"], TOOLS_FAILED_SPEECH)
 
+    def test_uncertain_toggle_is_not_retried_or_announced_as_success(self):
+        call = _tool_call("ha_call", {"domain": "light", "service": "toggle", "entity_id": "light.safe"})
+        agent, _, ha = _agent([_reply(tool_calls=[call]), _reply(tool_calls=[call]), _reply("已打开。")])
+        ha.dispatch.return_value = {"ok": False, "unconfirmed": True}
+        self.assertIn("没确认", agent.complete("开灯")["speech"])
+        ha.dispatch.assert_called_once()
+
     def test_successful_write_may_answer_ok(self) -> None:
         call = _tool_call("ha_call", {"domain": "light", "service": "turn_on", "entity_id": "light.safe"})
         agent, _, ha = _agent([_reply(tool_calls=[call])])
